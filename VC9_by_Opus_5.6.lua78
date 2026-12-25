@@ -1,0 +1,3546 @@
+-- VC9 by Opus 5.6
+-- Original script by Ghaithhicry. Single file, no external libraries.
+-- Keyboard: F fly | Space/E up | Q/LeftCtrl down | LeftShift boost | RightShift menu
+
+if not game:IsLoaded() then game.Loaded:Wait() end
+local started_gui -- the window, so a failed start can remove it
+
+local function main()
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local HttpService = game:GetService("HttpService")
+local Lighting = game:GetService("Lighting")
+local TeleportService = game:GetService("TeleportService")
+
+local lp = Players.LocalPlayer
+while not lp do
+    task.wait(0.1)
+    lp = Players.LocalPlayer
+end
+local VERSION = "VC9 by Opus 5.6"
+local BROOKHAVEN = 4924922222
+local env = (getgenv and getgenv()) or _G
+
+for _, holder in ipairs({env, _G}) do
+    for _, key in ipairs({"VC9_FLY_CLEAN", "VC9_CLEAN"}) do
+        if type(holder[key]) == "function" then pcall(holder[key]) end
+        holder[key] = nil
+    end
+end
+
+------------------------------------------------
+-- CORE
+------------------------------------------------
+local alive = true
+local conns = {}
+local function track(c) conns[#conns + 1] = c return c end
+
+local Ghost = {}
+local function body()
+    local char = lp.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if root and hum and hum.Health > 0 then return root, hum, char end
+end
+local function bodyOf(p)
+    local char = p and p.Character
+    if not char then return end
+    return char:FindFirstChild("HumanoidRootPart"), char:FindFirstChildOfClass("Humanoid"), char
+end
+local function clock(sec)
+    sec = math.floor(math.max(0, sec))
+    local h, m, s = math.floor(sec / 3600), math.floor(sec % 3600 / 60), sec % 60
+    if h > 0 then return string.format("%d:%02d:%02d", h, m, s) end
+    return string.format("%d:%02d", m, s)
+end
+
+-- one failing system must not take the others down; each error is printed once
+local reported = {}
+local function run(name, f, ...)
+    local ok, err = pcall(f, ...)
+    if not ok and not reported[name] then
+        reported[name] = true
+        warn("[VC9] " .. name .. ": " .. tostring(err))
+    end
+    return ok
+end
+
+------------------------------------------------
+-- SAVED SETTINGS (skipped when the executor has no file functions)
+------------------------------------------------
+local Store = {file = "VC9_Opus.json", dirty = false}
+Store.data = {toggles = {}, values = {}, places = {}, total = 0, best = 0, look = 1, prefix = ";", commands = {}, back = {}, size = 100, packs = {}, walkSet = {}, walkPack = 0, travel = "cframe", tourAll = true}
+Store.available = type(writefile) == "function" and type(readfile) == "function"
+if Store.available then
+    pcall(function()
+        if type(isfile) == "function" and not isfile(Store.file) then return end
+        local saved = HttpService:JSONDecode(readfile(Store.file))
+        if type(saved) ~= "table" then return end
+        for key, default in pairs(Store.data) do
+            if type(saved[key]) == type(default) then Store.data[key] = saved[key] end
+        end
+    end)
+end
+function Store.save()
+    Store.dirty = false
+    if Store.available then
+        pcall(function() writefile(Store.file, HttpService:JSONEncode(Store.data)) end)
+    end
+end
+
+------------------------------------------------
+-- THEME (full palettes; every colored object is recolored live)
+------------------------------------------------
+local rgb = Color3.fromRGB
+local THEMES = {
+    {name = "🎄 كرسمس", accent = rgb(139, 52, 56), glow = rgb(196, 160, 98), colors = {
+        bg = rgb(20, 33, 28), side = rgb(14, 24, 20), card = rgb(29, 45, 38), raised = rgb(43, 62, 53),
+        text = rgb(238, 231, 215), dim = rgb(155, 172, 158), line = rgb(54, 75, 64), danger = rgb(122, 74, 48),
+    }},
+    {name = "🧊 ثلجي", accent = rgb(74, 108, 142), glow = rgb(176, 198, 212), colors = {
+        bg = rgb(22, 29, 40), side = rgb(16, 21, 30), card = rgb(31, 40, 54), raised = rgb(46, 58, 75),
+        text = rgb(228, 235, 241), dim = rgb(145, 160, 176), line = rgb(55, 69, 88), danger = rgb(130, 66, 72),
+    }},
+    {name = "🍪 زنجبيل", accent = rgb(150, 96, 58), glow = rgb(214, 186, 144), colors = {
+        bg = rgb(37, 28, 24), side = rgb(28, 21, 18), card = rgb(50, 39, 33), raised = rgb(69, 55, 47),
+        text = rgb(240, 230, 216), dim = rgb(178, 160, 142), line = rgb(80, 64, 54), danger = rgb(132, 58, 56),
+    }},
+    {name = "🌑 عادي", accent = rgb(104, 128, 98), glow = rgb(160, 172, 150), colors = {
+        bg = rgb(22, 24, 25), side = rgb(17, 19, 20), card = rgb(31, 34, 35), raised = rgb(45, 49, 50),
+        text = rgb(228, 229, 224), dim = rgb(146, 151, 148), line = rgb(48, 52, 53), danger = rgb(142, 74, 70),
+    }},
+}
+local Theme = {index = THEMES[Store.data.look] and Store.data.look or 1, watchers = {}, painted = {}}
+local C = {}
+local ROLES = {"bg", "side", "card", "raised", "text", "dim", "line", "danger"}
+-- the chosen background replaces the theme's surfaces; text turns dark on a light background
+function Theme.mix()
+    local colors, b = THEMES[Theme.index].colors, Store.data.back
+    Theme.light = false
+    for _, role in ipairs(ROLES) do C[role] = colors[role] end
+    if type(b.h) ~= "number" or type(b.s) ~= "number" or type(b.v) ~= "number" then return end
+    local bg = Color3.fromHSV(b.h, b.s, b.v)
+    Theme.light = bg.R * 0.299 + bg.G * 0.587 + bg.B * 0.114 > 0.5
+    local white, black = rgb(255, 255, 255), rgb(0, 0, 0)
+    local text = Theme.light and rgb(26, 26, 30) or rgb(240, 236, 228)
+    local made = {
+        bg = bg, text = text, dim = text:Lerp(bg, 0.3), danger = Theme.light and colors.danger:Lerp(white, 0.4) or colors.danger,
+        side = bg:Lerp(black, Theme.light and 0.12 or 0.3),
+        card = bg:Lerp(white, Theme.light and 0.35 or 0.08), raised = bg:Lerp(Theme.light and black or white, 0.18),
+        line = bg:Lerp(Theme.light and black or white, 0.24),
+    }
+    -- new() recognizes a role by its color, so no two roles may be exactly equal
+    for i, role in ipairs(ROLES) do
+        local c = made[role]
+        C[role] = Color3.new(c.R, c.G, math.min(c.B, 0.99) + i * 0.001)
+    end
+end
+Theme.mix()
+function Theme.accent()
+    local a = THEMES[Theme.index].accent
+    return Theme.light and a:Lerp(rgb(255, 255, 255), 0.45) or a
+end
+function Theme.glow()
+    local g = THEMES[Theme.index].glow
+    return Theme.light and g:Lerp(rgb(0, 0, 0), 0.6) or g
+end
+function Theme.watch(f) Theme.watchers[#Theme.watchers + 1] = f f() end
+function Theme.prune()
+    local keep = {}
+    for _, p in ipairs(Theme.painted) do if p[1].Parent then keep[#keep + 1] = p end end
+    Theme.painted = keep
+end
+function Theme.set(i)
+    Theme.index, Store.data.look, Store.dirty = i, i, true
+    Theme.repaint()
+    if Theme.onSet then Theme.onSet() end
+end
+function Theme.back(h, s, v)
+    Store.data.back, Store.dirty = {h = h, s = s, v = v}, true
+    Theme.repaint()
+end
+function Theme.plain()
+    Store.data.back = {}
+    Theme.set(Theme.index)
+end
+function Theme.repaint()
+    Theme.mix()
+    for _, p in ipairs(Theme.painted) do
+        if p[1].Parent then p[1][p[2]] = C[p[3]] end
+    end
+    Theme.prune()
+    for _, f in ipairs(Theme.watchers) do f() end
+end
+
+------------------------------------------------
+-- UI KIT
+------------------------------------------------
+local UI = {captures = {}, pages = {}, nav = {}, slot = {}, index = {}, titles = {}}
+local Controls = {}
+
+local COLOR_PROPS = {BackgroundColor3 = true, TextColor3 = true, Color = true, ScrollBarImageColor3 = true, PlaceholderColor3 = true}
+local layoutOrder = {} -- containers whose children keep creation order
+local function new(class, props, parent)
+    local o = Instance.new(class)
+    for k, v in pairs(props) do
+        local ok, err = pcall(function() o[k] = v end)
+        if not ok then warn("[VC9] " .. class .. "." .. k .. ": " .. tostring(err)) end
+        if COLOR_PROPS[k] then
+            for role, color in pairs(C) do
+                if color == v then
+                    Theme.painted[#Theme.painted + 1] = {o, k, role}
+                    break
+                end
+            end
+        end
+    end
+    if parent and layoutOrder[parent] and o:IsA("GuiObject") then
+        layoutOrder[parent] = layoutOrder[parent] + 1
+        o.LayoutOrder = layoutOrder[parent]
+        UI.slot[parent] = nil
+    end
+    o.Parent = parent
+    return o
+end
+local function round(o, r) new("UICorner", {CornerRadius = UDim.new(0, r)}, o) return o end
+local function outline(o)
+    new("UIStroke", {Thickness = 1, Color = C.line, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, o)
+    return o
+end
+-- darkens towards the bottom; works on any theme because it only multiplies the color
+local function shade(o, low)
+    new("UIGradient", {Rotation = 90, Color = ColorSequence.new(rgb(255, 255, 255), rgb(low, low, low))}, o)
+    return o
+end
+local function tween(o, t, props)
+    local tw = TweenService:Create(o, TweenInfo.new(t, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props)
+    tw:Play()
+    return tw
+end
+local function frame(props, parent)
+    props.BorderSizePixel = 0
+    props.BackgroundColor3 = props.BackgroundColor3 or C.card
+    return new("Frame", props, parent)
+end
+local function label(props, parent)
+    props.BackgroundTransparency = 1
+    props.TextColor3 = props.TextColor3 or C.text
+    props.Font = props.Font or Enum.Font.GothamMedium
+    props.TextSize = props.TextSize or 13
+    props.TextXAlignment = props.TextXAlignment or Enum.TextXAlignment.Right
+    props.TextTruncate = Enum.TextTruncate.AtEnd
+    return new("TextLabel", props, parent)
+end
+local function press(props, parent)
+    props.BorderSizePixel = 0
+    props.AutoButtonColor = false
+    props.Text = props.Text or ""
+    props.BackgroundColor3 = props.BackgroundColor3 or C.raised
+    props.TextColor3 = props.TextColor3 or C.text
+    props.Font = Enum.Font.GothamBold
+    props.TextSize = props.TextSize or 13
+    local b = new("TextButton", props, parent)
+    b.Activated:Connect(function() UI.sound("click") end)
+    return b
+end
+-- symbols are drawn, because the game font shows characters it doesn't have as squares
+local function stroke(parent, x, y, length, angle)
+    return round(frame({
+        Size = UDim2.fromOffset(length, 3), Position = UDim2.new(0.5, x, 0.5, y), AnchorPoint = Vector2.new(0.5, 0.5),
+        Rotation = angle, BackgroundColor3 = C.text,
+    }, parent), 2)
+end
+local function drawX(parent, size)
+    stroke(parent, 0, 0, size, 45)
+    stroke(parent, 0, 0, size, -45)
+end
+local function drawArrow(parent, up)
+    local a = up and -45 or 45
+    stroke(parent, -5, 0, 17, a)
+    stroke(parent, 5, 0, 17, -a)
+end
+
+local guiParent
+do
+    local ok, res = pcall(function()
+        if gethui then return gethui() end
+        local core = game:GetService("CoreGui")
+        local probe = Instance.new("Folder")
+        probe.Parent = core
+        probe:Destroy()
+        return core
+    end)
+    guiParent = ok and res or lp:WaitForChild("PlayerGui")
+end
+local gui = new("ScreenGui", {
+    Name = "VC9_Opus", ResetOnSpawn = false, IgnoreGuiInset = true, DisplayOrder = 60,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+}, guiParent)
+started_gui = gui
+do
+    local sounds = {
+        click = new("Sound", {SoundId = "rbxassetid://6895079853", Volume = 0.5}, gui),
+        open = new("Sound", {SoundId = "rbxassetid://9114223176", Volume = 0.5}, gui),
+    }
+    function UI.sound(name)
+        if Controls.sounds and Controls.sounds.on then pcall(function() sounds[name]:Play() end) end
+    end
+end
+
+-- every control follows only the finger that pressed it, so the joystick never moves a slider
+function UI.capture(obj, began, moved, ended)
+    obj.InputBegan:Connect(function(i)
+        local kind = i.UserInputType
+        if kind ~= Enum.UserInputType.MouseButton1 and kind ~= Enum.UserInputType.Touch then return end
+        if UI.captures[obj] then return end
+        UI.captures[obj] = {input = i, moved = moved, ended = ended}
+        if began then began(i) end
+    end)
+end
+function UI.release(obj)
+    local c = UI.captures[obj]
+    UI.captures[obj] = nil
+    if c and c.ended then c.ended() end
+end
+track(UserInputService.InputChanged:Connect(function(i)
+    for _, c in pairs(UI.captures) do
+        local mouse = c.input.UserInputType == Enum.UserInputType.MouseButton1
+            and i.UserInputType == Enum.UserInputType.MouseMovement
+        if (i == c.input or mouse) and c.moved then c.moved(i) end
+    end
+end))
+track(UserInputService.InputEnded:Connect(function(i)
+    local done = {}
+    for obj, c in pairs(UI.captures) do
+        if c.input == i then done[#done + 1] = obj end
+    end
+    for _, obj in ipairs(done) do UI.release(obj) end
+end))
+
+function UI.viewport()
+    local cam = workspace.CurrentCamera
+    return cam and cam.ViewportSize or Vector2.new(800, 360)
+end
+function UI.draggable(handle, target, tapped)
+    local origin, start, moved
+    UI.capture(handle, function(i)
+        origin, start, moved = target.Position, i.Position, false
+    end, function(i)
+        local dx, dy = i.Position.X - start.X, i.Position.Y - start.Y
+        if math.abs(dx) + math.abs(dy) > 8 then moved = true end
+        if not moved then return end
+        local vp = UI.viewport()
+        local x = math.clamp(origin.X.Scale * vp.X + origin.X.Offset + dx, 24, vp.X - 24)
+        local y = math.clamp(origin.Y.Scale * vp.Y + origin.Y.Offset + dy, 24, vp.Y - 24)
+        target.Position = UDim2.fromOffset(x, y)
+    end, function()
+        if not moved and tapped then tapped() end
+    end)
+end
+
+-- notifications live outside the window, so they show while the menu is hidden
+local toasts = frame({
+    Size = UDim2.fromOffset(300, 120), Position = UDim2.new(0.5, 0, 0, 10), AnchorPoint = Vector2.new(0.5, 0),
+    BackgroundTransparency = 1, ZIndex = 40, -- above the window
+}, gui)
+new("UIListLayout", {
+    Padding = UDim.new(0, 5), HorizontalAlignment = Enum.HorizontalAlignment.Center,
+    SortOrder = Enum.SortOrder.LayoutOrder,
+}, toasts)
+local toastList = {}
+layoutOrder[toasts] = 0
+local function notify(text)
+    if not alive then return end
+    if #toastList >= 3 then table.remove(toastList, 1):Destroy() end
+    local t = label({
+        Size = UDim2.fromOffset(0, 28), AutomaticSize = Enum.AutomaticSize.X, Text = text, TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Center,
+    }, toasts)
+    t.TextTruncate = Enum.TextTruncate.None -- truncation would collapse an auto-sized label
+    t.BackgroundColor3, t.BackgroundTransparency = C.side, 0.05
+    new("UIPadding", {PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14)}, t)
+    round(t, 14)
+    outline(t)
+    toastList[#toastList + 1] = t
+    task.delay(2.4, function()
+        local i = table.find(toastList, t)
+        if i then
+            table.remove(toastList, i)
+            t:Destroy()
+        end
+    end)
+end
+
+------------------------------------------------
+-- WINDOW (header, tab strip, two-column cards)
+------------------------------------------------
+local W, H, TOP, STRIP = 600, 344, 54, 52
+local win = shade(outline(round(frame({
+    Size = UDim2.fromOffset(W, H), Position = UDim2.fromScale(0.5, 0.5), AnchorPoint = Vector2.new(0.5, 0.5),
+    BackgroundColor3 = C.bg, Active = true, ClipsDescendants = true,
+}, gui), 18)), 190)
+local winScale = new("UIScale", {Scale = 1}, win)
+-- phones: as large as the screen allows | computers: enlarged, but never the whole screen
+function UI.fit()
+    local vp = UI.viewport()
+    local whole = math.min((vp.X - 40) / W, (vp.Y - 20) / H)
+    return math.clamp(math.min(whole, 1.4) * Store.data.size / 100, 0.4, 1.4)
+end
+
+local top = round(frame({Size = UDim2.new(1, 0, 0, TOP), BackgroundColor3 = C.side, Active = true}, win), 18)
+frame({Size = UDim2.new(1, 0, 0, 18), Position = UDim2.new(0, 0, 1, -18), BackgroundColor3 = C.side}, top)
+local logo = label({Size = UDim2.fromOffset(34, 34), Position = UDim2.new(1, -46, 0, 17), Text = "🎄", TextSize = 24, TextXAlignment = Enum.TextXAlignment.Center}, top)
+local brand = label({
+    Size = UDim2.fromOffset(120, 20), Position = UDim2.new(1, -170, 0, 16), Text = "VC9", TextSize = 18, Font = Enum.Font.GothamBlack,
+}, top)
+label({
+    Size = UDim2.fromOffset(120, 14), Position = UDim2.new(1, -170, 0, 36), Text = "by Opus 5.6", TextSize = 11, TextColor3 = C.dim,
+}, top)
+local meter = label({
+    Size = UDim2.fromOffset(130, 20), Position = UDim2.fromOffset(290, 25), Text = "", TextSize = 12, TextColor3 = C.dim,
+}, top)
+local finder = outline(round(new("TextBox", {
+    Size = UDim2.fromOffset(170, 30), Position = UDim2.fromOffset(108, 19), BackgroundColor3 = C.card, BorderSizePixel = 0, Text = "",
+    PlaceholderText = "🔍 دوّر أي ميزة", PlaceholderColor3 = C.dim, TextColor3 = C.text, TextSize = 12,
+    Font = Enum.Font.GothamMedium, ClearTextOnFocus = false,
+}, top), 15))
+local hideBtn = round(press({Size = UDim2.fromOffset(34, 34), Position = UDim2.fromOffset(12, 17)}, top), 11)
+drawX(hideBtn, 17)
+local sizeBtn = round(press({Size = UDim2.fromOffset(50, 34), Position = UDim2.fromOffset(52, 17), TextSize = 12, Text = Store.data.size .. "%"}, top), 11)
+
+local strip = frame({
+    Size = UDim2.new(1, -20, 0, STRIP - 8), Position = UDim2.fromOffset(10, TOP + 6), BackgroundTransparency = 1,
+}, win)
+
+local fab = outline(round(press({
+    Size = UDim2.fromOffset(52, 52), Position = UDim2.new(0, 42, 0.35, 0), AnchorPoint = Vector2.new(0.5, 0.5),
+    Text = "🎄", TextSize = 25, BackgroundColor3 = C.side, Visible = false,
+}, gui), 18))
+
+function UI.show(v)
+    win.Visible, fab.Visible = v, not v
+    UI.sound("open")
+    if v then
+        winScale.Scale = UI.fit() * 0.9
+        tween(winScale, 0.22, {Scale = UI.fit()})
+    end
+end
+hideBtn.Activated:Connect(function() UI.show(false) end)
+function UI.resize(percent)
+    Store.data.size, Store.dirty = percent, true
+    sizeBtn.Text = percent .. "%"
+    tween(winScale, 0.15, {Scale = UI.fit()})
+end
+sizeBtn.Activated:Connect(function()
+    local steps = {100, 85, 70, 55}
+    for _, p in ipairs(steps) do
+        if p < Store.data.size then UI.resize(p) return end
+    end
+    UI.resize(steps[1])
+end)
+UI.draggable(top, win)
+UI.draggable(fab, fab, function() UI.show(true) end)
+Theme.watch(function() brand.TextColor3, hideBtn.BackgroundColor3 = Theme.glow(), Theme.accent() end)
+
+local PAGE_AT = UDim2.fromOffset(10, TOP + STRIP + 4)
+function UI.open(id)
+    local fresh = UI.current ~= id
+    UI.current = id
+    for key, page in pairs(UI.pages) do page.Visible = key == id end
+    if fresh then
+        UI.pages[id].Position = PAGE_AT + UDim2.fromOffset(0, 12)
+        tween(UI.pages[id], 0.18, {Position = PAGE_AT})
+    end
+    for key, b in pairs(UI.nav) do
+        local on = key == id
+        tween(b.button, 0.14, {BackgroundColor3 = on and Theme.accent() or C.card})
+        b.text.TextColor3 = on and C.text or C.dim
+    end
+end
+local TABS = 12 -- all tabs stay visible, right to left
+UI.tabCount = 0
+function UI.page(id, title)
+    local b, text
+    if title then
+    UI.tabCount = UI.tabCount + 1
+    local icon, name = string.match(title, "^(%S+) (.+)$")
+    b = round(press({
+        Size = UDim2.new(1 / TABS, -5, 1, 0), Position = UDim2.new((TABS - UI.tabCount) / TABS, 2, 0, 0), BackgroundColor3 = C.card,
+    }, strip), 11)
+    label({Size = UDim2.new(1, 0, 0, 20), Position = UDim2.fromOffset(0, 4), Text = icon, TextSize = 15, TextXAlignment = Enum.TextXAlignment.Center}, b)
+    text = label({
+        Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(0, 26), Text = name, TextSize = 11, TextXAlignment = Enum.TextXAlignment.Center,
+    }, b)
+    UI.nav[id] = {button = b, text = text}
+    b.Activated:Connect(function() UI.open(id) end)
+    end
+    local page = new("ScrollingFrame", {
+        Size = UDim2.new(1, -16, 1, -TOP - STRIP - 6), Position = PAGE_AT,
+        BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = C.raised,
+        CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y, Visible = false,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+    }, win)
+    new("UIListLayout", {Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder}, page)
+    new("UIPadding", {PaddingBottom = UDim.new(0, 12), PaddingRight = UDim.new(0, 8)}, page)
+    layoutOrder[page] = 0
+    UI.pages[id], UI.titles[page] = page, title
+    return page
+end
+Theme.watch(function() if UI.current then UI.open(UI.current) end end)
+
+function UI.section(page, text)
+    return label({Size = UDim2.new(1, -4, 0, 20), Text = text, TextSize = 12, TextColor3 = C.dim}, page)
+end
+
+-- cards fill the right half first, then the left half of the same row
+local CARD = 60
+function UI.cell(page)
+    local row = UI.slot[page]
+    if row then
+        UI.slot[page] = nil
+        return row, UDim2.fromScale(0, 0)
+    end
+    row = frame({Size = UDim2.new(1, 0, 0, CARD), BackgroundTransparency = 1}, page)
+    UI.slot[page] = row
+    return row, UDim2.new(0.5, 4, 0, 0)
+end
+
+-- opt: id, name, desc, change(v) (return false to refuse), keep (saved between sessions)
+function UI.toggle(page, opt)
+    local cell, at = UI.cell(page)
+    local row = outline(round(press({Size = UDim2.new(0.5, -4, 1, 0), Position = at, BackgroundColor3 = C.card}, cell), 13))
+    label({Size = UDim2.new(1, -70, 0, 20), Position = UDim2.fromOffset(58, 6), Text = opt.name, Font = Enum.Font.GothamBold}, row)
+    local desc = label({
+        Size = UDim2.new(1, -70, 0, 28), Position = UDim2.fromOffset(58, 26), Text = opt.desc,
+        TextSize = 11, TextColor3 = C.dim, Font = Enum.Font.Gotham,
+    }, row)
+    desc.TextWrapped, desc.TextYAlignment = true, Enum.TextYAlignment.Top
+    local pill = round(frame({
+        Size = UDim2.fromOffset(38, 22), Position = UDim2.new(0, 11, 0.5, -11), BackgroundColor3 = C.raised,
+    }, row), 11)
+    local knob = round(frame({
+        Size = UDim2.fromOffset(16, 16), Position = UDim2.fromOffset(3, 3), BackgroundColor3 = C.dim,
+    }, pill), 8)
+
+    local ctl = {on = false}
+    function ctl.paint()
+        tween(pill, 0.14, {BackgroundColor3 = ctl.on and Theme.accent() or C.raised})
+        tween(knob, 0.14, {
+            Position = UDim2.fromOffset(ctl.on and 19 or 3, 3), BackgroundColor3 = ctl.on and C.text or C.dim,
+        })
+    end
+    function ctl.sync(v)
+        ctl.on = v
+        ctl.paint()
+    end
+    function ctl.set(v, silent)
+        if v == ctl.on then return end
+        ctl.on = v
+        local refused = false
+        run(opt.name, function() refused = opt.change and opt.change(v) == false end)
+        if refused then ctl.on = not v end
+        ctl.paint()
+        if opt.keep and not refused then Store.data.toggles[opt.id], Store.dirty = v, true end
+        if not silent and not refused then notify(opt.name .. (v and ": شغال" or ": طافي")) end
+    end
+    ctl.keep = opt.keep
+    UI.index[#UI.index + 1] = {find = opt.name .. " " .. opt.desc, title = opt.name, page = page, row = row}
+    Controls[opt.id] = ctl
+    Theme.watch(ctl.paint)
+    row.Activated:Connect(function() ctl.set(not ctl.on) end)
+    return ctl
+end
+
+function UI.slider(page, opt)
+    local saved = Store.data.values[opt.id]
+    local value = math.clamp(type(saved) == "number" and saved or opt.default, opt.min, opt.max)
+    local cell, at = UI.cell(page)
+    local row = outline(round(frame({Size = UDim2.new(0.5, -4, 1, 0), Position = at}, cell), 13))
+    label({Size = UDim2.new(1, -86, 0, 20), Position = UDim2.fromOffset(74, 7), Text = opt.name}, row)
+    local shown = label({
+        Size = UDim2.fromOffset(60, 20), Position = UDim2.fromOffset(12, 7), TextXAlignment = Enum.TextXAlignment.Left,
+        Font = Enum.Font.GothamBold, Text = "",
+    }, row)
+    Theme.watch(function() shown.TextColor3 = Theme.glow() end)
+    local hit = frame({
+        Size = UDim2.new(1, -36, 0, 28), Position = UDim2.fromOffset(18, 28), BackgroundTransparency = 1, Active = true,
+    }, row)
+    local bar = round(frame({
+        Size = UDim2.new(1, 0, 0, 6), Position = UDim2.new(0, 0, 0.5, -3), BackgroundColor3 = C.raised,
+    }, hit), 3)
+    local fill = round(frame({Size = UDim2.fromScale(0, 1)}, bar), 3)
+    local thumb = round(frame({
+        Size = UDim2.fromOffset(14, 14), AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0, 0.5), BackgroundColor3 = C.text,
+    }, bar), 7)
+    Theme.watch(function() fill.BackgroundColor3 = Theme.accent() end)
+    local function set(v)
+        value = math.clamp(math.floor(v + 0.5), opt.min, opt.max)
+        local part = (value - opt.min) / (opt.max - opt.min)
+        fill.Size, thumb.Position = UDim2.fromScale(part, 1), UDim2.fromScale(part, 0.5)
+        shown.Text = value .. (opt.unit or "")
+        opt.change(value)
+    end
+    local function from(i)
+        local rel = math.clamp((i.Position.X - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+        set(opt.min + (opt.max - opt.min) * rel)
+    end
+    UI.capture(hit, function(i) page.ScrollingEnabled = false from(i) end, from, function()
+        page.ScrollingEnabled = true
+        Store.data.values[opt.id], Store.dirty = value, true
+    end)
+    set(value)
+end
+
+function UI.buttons(page, list)
+    local row = frame({Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1}, page)
+    local made = {}
+    for i, item in ipairs(list) do
+        local b = round(press({
+            Size = UDim2.new(1 / #list, -4, 1, 0), Position = UDim2.new((#list - i) / #list, 2, 0, 0),
+            Text = item[1], TextSize = 12, BackgroundColor3 = item.danger and C.danger or C.raised,
+        }, row), 9)
+        b.Activated:Connect(function() run(item[1], item[2]) end)
+        made[i] = b
+    end
+    return made
+end
+
+function UI.input(page, hint, done)
+    local row = frame({Size = UDim2.new(1, 0, 0, 36), BackgroundTransparency = 1}, page)
+    local typed = outline(round(new("TextBox", {
+        Size = UDim2.new(1, -78, 1, 0), Position = UDim2.fromOffset(76, 0), BackgroundColor3 = C.card, BorderSizePixel = 0, Text = "",
+        PlaceholderText = hint, PlaceholderColor3 = C.dim, TextColor3 = C.text, TextSize = 12, Font = Enum.Font.GothamMedium,
+        ClearTextOnFocus = false,
+    }, row), 11))
+    local ok = round(press({Size = UDim2.fromOffset(68, 36), Text = "تم", TextSize = 12}, row), 11)
+    ok.Activated:Connect(function() run(hint, done, typed.Text) end)
+end
+
+function UI.facts(page, names)
+    local card = round(frame({Size = UDim2.new(1, 0, 0, #names * 21 + 12)}, page), 10)
+    local out = {}
+    for i, name in ipairs(names) do
+        local y = 6 + (i - 1) * 21
+        label({
+            Size = UDim2.new(0.4, -12, 0, 21), Position = UDim2.new(0.6, 0, 0, y), Text = name,
+            TextSize = 12, TextColor3 = C.dim,
+        }, card)
+        out[i] = label({
+            Size = UDim2.new(0.6, -12, 0, 21), Position = UDim2.fromOffset(12, y), Text = "—", TextSize = 12,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, card)
+    end
+    return out
+end
+
+-- small number cards on the home page
+function UI.chips(page, names)
+    local row = frame({Size = UDim2.new(1, 0, 0, 46), BackgroundTransparency = 1}, page)
+    local out = {}
+    for i, name in ipairs(names) do
+        local card = outline(round(frame({
+            Size = UDim2.new(1 / #names, -6, 1, 0), Position = UDim2.new((#names - i) / #names, 3, 0, 0),
+        }, row), 12))
+        label({
+            Size = UDim2.new(1, -12, 0, 14), Position = UDim2.fromOffset(6, 6), Text = name, TextSize = 11, TextColor3 = C.dim,
+            TextXAlignment = Enum.TextXAlignment.Center,
+        }, card)
+        out[i] = label({
+            Size = UDim2.new(1, -12, 0, 18), Position = UDim2.fromOffset(6, 22), Text = "—", Font = Enum.Font.GothamBold,
+            TextXAlignment = Enum.TextXAlignment.Center,
+        }, card)
+    end
+    return out
+end
+------------------------------------------------
+-- CHRISTMAS DECORATION (window)
+------------------------------------------------
+local Decor = {flakes = {}, bulbs = {}}
+Decor.sky = frame({Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, ZIndex = 0}, win)
+for i = 1, 26 do
+    local size = math.random(2, 5)
+    Decor.flakes[i] = {
+        o = round(frame({Size = UDim2.fromOffset(size, size), BackgroundColor3 = rgb(236, 240, 238), BackgroundTransparency = 0.45 + math.random() * 0.35}, Decor.sky), 3),
+        x = math.random() * W, y = math.random() * H, speed = 9 + size * 5, sway = math.random() * 6,
+    }
+end
+Decor.garland = frame({Size = UDim2.new(1, 0, 0, 18), BackgroundTransparency = 1, ZIndex = 3}, win)
+do
+    local BULBS = {rgb(150, 62, 62), rgb(190, 154, 92), rgb(92, 132, 98), rgb(206, 198, 178)}
+    local function sag(x) return 3 + math.abs(math.sin(x / W * math.pi * 5)) * 8 end
+    local steps = 30
+    for i = 1, steps do
+        local x1, x2 = (i - 1) * W / steps, i * W / steps
+        local dx, dy = x2 - x1, sag(x2) - sag(x1)
+        frame({
+            Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy) + 1, 1), AnchorPoint = Vector2.new(0.5, 0.5),
+            Position = UDim2.fromOffset((x1 + x2) / 2, (sag(x1) + sag(x2)) / 2), Rotation = math.deg(math.atan(dy / dx)),
+            BackgroundColor3 = rgb(70, 88, 74),
+        }, Decor.garland)
+    end
+    for i = 1, 20 do
+        local x = (i - 0.5) * W / 20
+        Decor.bulbs[i] = round(frame({
+            Size = UDim2.fromOffset(6, 8), Position = UDim2.fromOffset(x - 3, sag(x)), BackgroundColor3 = BULBS[(i - 1) % #BULBS + 1],
+        }, Decor.garland), 3)
+    end
+end
+Decor.icons = {} -- {label, christmas text, normal text}
+function Decor.swap(o, festive, normal) Decor.icons[#Decor.icons + 1] = {o, festive, normal} end
+function Decor.refresh()
+    local festive = Theme.index == 1
+    Decor.sky.Visible, Decor.garland.Visible = festive, festive
+    for _, i in ipairs(Decor.icons) do i[1].Text = festive and i[2] or i[3] end
+end
+Decor.swap(logo, "🎄", "🌙")
+Decor.swap(fab, "🎄", "🌙")
+Theme.watch(Decor.refresh)
+function Decor.fall(dt)
+    if not win.Visible or not Decor.sky.Visible then return end
+    for _, f in ipairs(Decor.flakes) do
+        f.y, f.sway = f.y + f.speed * dt, f.sway + dt
+        if f.y > H then f.y, f.x = TOP, math.random() * W end
+        f.o.Position = UDim2.fromOffset(f.x + math.sin(f.sway) * 7, f.y)
+    end
+end
+function Decor.twinkle(tick)
+    if not win.Visible or not Decor.garland.Visible then return end
+    for i, b in ipairs(Decor.bulbs) do tween(b, 0.45, {BackgroundTransparency = (i + tick) % 2 == 0 and 0.6 or 0}) end
+end
+
+------------------------------------------------
+-- STATE
+------------------------------------------------
+local S = {
+    walk = 32, jump = 80, gravity = 120, flySpeed = 60, boost = 25, bangTime = 2, followDistance = 6,
+}
+local function on(id) return Controls[id] ~= nil and Controls[id].on end
+
+local Guard = {lastPos = nil, stable = nil, stableAt = 0, reverts = 0, revertAt = 0, lastJump = 0, voidAt = 0}
+local Fly = {rig = nil, velocity = Vector3.zero, up = false, down = false, resume = false}
+local Hide = {active = false, near = {}, away = 0, started = 0, readyAt = 0, friends = {}, ignored = {}}
+local Move = {}
+local Tools = {}
+local Travel = {}
+local Aim = {seconds = 0, buttons = {}}
+local People = {info = {}, rows = {}, selected = nil}
+
+-- every teleport made by this script goes through here, so the guards don't undo it
+local function warp(cf)
+    local root, hum = body()
+    if not root then return false end
+    Travel.cancel()
+    Travel.unseat(hum)
+    root.CFrame = cf
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+    Guard.lastPos, Guard.stable = nil, cf
+    Fly.velocity = Vector3.zero
+    return true
+end
+
+------------------------------------------------
+-- COLLISIONS (originals are remembered and restored)
+------------------------------------------------
+local Collide = {mine = {}, others = {}}
+function Collide.off(bag, char)
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanCollide then
+            bag[part] = true
+            part.CanCollide = false
+        end
+    end
+end
+function Collide.restore(key)
+    for part in pairs(Collide[key]) do
+        if part.Parent then part.CanCollide = true end
+    end
+    Collide[key] = {}
+end
+track(RunService.Stepped:Connect(function()
+    local root, _, char = body()
+    if not root then return end
+    if on("noclip") or Travel.job and (Travel.job.mode.id ~= "walk" or Travel.job.glide) then Collide.off(Collide.mine, char) end
+    if on("fling") then
+        for _, p in ipairs(Players:GetPlayers()) do
+            local other = p ~= lp and bodyOf(p)
+            if other and (other.Position - root.Position).Magnitude < 40 then
+                Collide.off(Collide.others, p.Character)
+            end
+        end
+    end
+end))
+
+------------------------------------------------
+-- FLIGHT
+------------------------------------------------
+local pad = frame({
+    Size = UDim2.fromOffset(58, 124), Position = UDim2.new(1, -74, 0.5, -96), BackgroundTransparency = 1, Visible = false,
+}, gui)
+local function hold(up, y, key)
+    local b = outline(round(press({
+        Size = UDim2.fromOffset(58, 58), Position = UDim2.fromOffset(0, y),
+        BackgroundColor3 = C.side, BackgroundTransparency = 0.25,
+    }, pad), 18))
+    drawArrow(b, up)
+    UI.capture(b, function()
+        Fly[key] = true
+        b.BackgroundColor3 = Theme.accent()
+    end, nil, function()
+        Fly[key] = false
+        b.BackgroundColor3 = C.side
+    end)
+    return b
+end
+local upBtn, downBtn = hold(true, 0, "up"), hold(false, 66, "down")
+local quickFly = outline(round(press({
+    Size = UDim2.fromOffset(48, 48), Position = UDim2.new(0, 96, 0.35, 0), AnchorPoint = Vector2.new(0.5, 0.5),
+    Text = "🦌", TextSize = 24, BackgroundColor3 = C.side, Visible = false,
+}, gui), 15))
+UI.draggable(quickFly, quickFly, function() Controls.fly.set(not on("fly"), true) end)
+
+function Fly.paint()
+    pad.Visible = Fly.rig ~= nil
+    quickFly.BackgroundColor3 = Fly.rig and Theme.accent() or C.side
+end
+function Fly.stop()
+    UI.release(upBtn)
+    UI.release(downBtn)
+    local r = Fly.rig
+    Fly.rig, Fly.velocity = nil, Vector3.zero
+    if r then
+        r.mover:Destroy()
+        r.gyro:Destroy()
+        r.attachment:Destroy()
+        if r.root.Parent then
+            r.root.AssemblyLinearVelocity = Vector3.zero
+            r.root.AssemblyAngularVelocity = Vector3.zero
+        end
+        if r.hum.Parent and r.hum.Health > 0 then
+            r.hum.PlatformStand = false
+            r.hum:ChangeState(Enum.HumanoidStateType.GettingUp)
+        end
+    end
+    Guard.lastPos = nil
+    Fly.paint()
+end
+function Fly.start()
+    local root, hum = body()
+    if not root then notify("شخصيتك مو جاهزة") return false end
+    if Hide.active then notify("ارجع من الاختباء أول") return false end
+    if on("freecam") then Controls.freecam.set(false, true) end
+    Travel.cancel()
+    hum.Sit = false
+    local attachment = new("Attachment", {Name = "VC9Fly"}, root)
+    Fly.rig = {
+        root = root, hum = hum, attachment = attachment,
+        mover = new("LinearVelocity", {
+            Attachment0 = attachment, RelativeTo = Enum.ActuatorRelativeTo.World,
+            MaxForce = math.huge, VectorVelocity = Vector3.zero,
+        }, root),
+        gyro = new("AlignOrientation", {
+            Mode = Enum.OrientationAlignmentMode.OneAttachment, Attachment0 = attachment,
+            MaxTorque = math.huge, Responsiveness = 25, CFrame = root.CFrame.Rotation,
+        }, root),
+    }
+    Fly.velocity = Vector3.zero
+    hum.PlatformStand = true
+    Fly.paint()
+end
+local function key(code)
+    return UserInputService:GetFocusedTextBox() == nil and UserInputService:IsKeyDown(code)
+end
+function Fly.step(dt)
+    local r = Fly.rig
+    if not r then return end
+    if not r.root.Parent or not r.hum.Parent or r.hum.Health <= 0 then
+        Fly.stop()
+        Controls.fly.sync(false)
+        return
+    end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    if not r.hum.PlatformStand then r.hum.PlatformStand = true end
+
+    -- MoveDirection is horizontal and in world space: split it into forward and side amounts
+    local right = cam.CFrame.RightVector
+    local flat = Vector3.yAxis:Cross(right)
+    local move = r.hum.MoveDirection
+    local forward, sideways = move:Dot(flat), move:Dot(right)
+    if on("cruise") and move.Magnitude < 0.05 then forward = 1 end
+    local lift = 0
+    if Fly.up or key(Enum.KeyCode.Space) or key(Enum.KeyCode.E) then lift = lift + 1 end
+    if Fly.down or key(Enum.KeyCode.Q) or key(Enum.KeyCode.LeftControl) then lift = lift - 1 end
+
+    local dir = (on("flyCamera") and cam.CFrame.LookVector or flat) * forward + right * sideways + Vector3.yAxis * lift
+    if dir.Magnitude > 1 then dir = dir.Unit end
+    local speed = S.flySpeed
+    if on("flyBoost") or key(Enum.KeyCode.LeftShift) then speed = speed * S.boost / 10 end
+    local v = Fly.velocity:Lerp(dir * speed, 1 - math.exp(-(dir.Magnitude > 0.05 and 7 or 10) * dt))
+    if v.Magnitude < 0.05 then v = Vector3.zero end
+    if r.root.Position.Y + v.Y * 0.1 < workspace.FallenPartsDestroyHeight + 25 then
+        v = Vector3.new(v.X, math.max(v.Y, 20), v.Z)
+    end
+    Fly.velocity = v
+    r.mover.VectorVelocity = v
+    local face = CFrame.lookAt(Vector3.zero, flat)
+    if on("flyCamera") and math.abs(forward) > 0.05 then face = cam.CFrame.Rotation end
+    r.gyro.CFrame = face * CFrame.Angles(-forward * math.rad(12), 0, -sideways * math.rad(22))
+end
+
+------------------------------------------------
+-- MOVEMENT (remembers the game's own values and gives them back)
+------------------------------------------------
+local gameGravity = workspace.Gravity
+function Move.remember(hum)
+    Move.original = {hum = hum, walk = hum.WalkSpeed, usePower = hum.UseJumpPower, jump = hum.JumpPower}
+end
+function Move.giveBack(what)
+    local o = Move.original
+    if not o or not o.hum.Parent then return end
+    if what == "walk" then
+        o.hum.WalkSpeed = o.walk
+    else
+        o.hum.JumpPower = o.jump
+        o.hum.UseJumpPower = o.usePower
+    end
+end
+function Move.toggle(what, v)
+    local _, hum = body()
+    if not v then Move.giveBack(what) return end
+    if not hum then return end
+    if not Move.original or Move.original.hum ~= hum then
+        Move.remember(hum)
+    elseif what == "walk" then
+        Move.original.walk = hum.WalkSpeed
+    else
+        Move.original.jump, Move.original.usePower = hum.JumpPower, hum.UseJumpPower
+    end
+end
+function Move.step(hum)
+    if not Move.original or Move.original.hum ~= hum then Move.remember(hum) end
+    if on("walk") and hum.WalkSpeed ~= S.walk then hum.WalkSpeed = S.walk end
+    if on("jump") and (not hum.UseJumpPower or hum.JumpPower ~= S.jump) then
+        hum.UseJumpPower = true
+        hum.JumpPower = S.jump
+    end
+    if on("gravity") and workspace.Gravity ~= S.gravity then workspace.Gravity = S.gravity end
+end
+track(UserInputService.JumpRequest:Connect(function()
+    local now = os.clock()
+    if on("infJump") and not Fly.rig and not Hide.active and now - Guard.lastJump > 0.18 then
+        local _, hum = body()
+        if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+    end
+    Guard.lastJump = now
+end))
+
+------------------------------------------------
+-- GUARDS
+------------------------------------------------
+local function flatSpeed(v) return Vector3.new(v.X, 0, v.Z).Magnitude end
+function Guard.groundBelow(root, char)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {char}
+    return workspace:Raycast(root.Position, Vector3.new(0, -1000, 0), params) ~= nil
+end
+function Guard.home()
+    if not Guard.stable then return false end
+    return warp(Guard.stable + Vector3.new(0, 3, 0))
+end
+function Guard.step(dt, root, hum, char)
+    local now = os.clock()
+    local pos = root.Position
+    local broken = pos.X ~= pos.X or pos.Y ~= pos.Y or pos.Z ~= pos.Z or pos.Magnitude > 1e6
+    if broken then
+        if on("glitch") then Guard.home() end
+        return
+    end
+
+    if on("sit") then
+        if hum.Sit then hum.Sit = false end
+        if hum:GetStateEnabled(Enum.HumanoidStateType.Seated) then
+            hum:SetStateEnabled(Enum.HumanoidStateType.Seated, false)
+        end
+    end
+
+    local killY = workspace.FallenPartsDestroyHeight
+    if (on("void") or on("god")) and Guard.stable then
+        local deep = pos.Y < killY + 80
+        if not deep and not Fly.rig and pos.Y < Guard.stable.Position.Y - 120 and now - Guard.voidAt > 0.3 then
+            Guard.voidAt = now
+            deep = not Guard.groundBelow(root, char)
+        end
+        if deep and Guard.home() then notify("رجعتك من الفويد") return end
+    end
+
+    -- cars and flight move legitimately fast; velocity guards would fight them
+    if hum.SeatPart or Fly.rig then Guard.lastPos = nil return end
+
+    local vel, spin = root.AssemblyLinearVelocity, root.AssemblyAngularVelocity
+    local own = math.max(hum.WalkSpeed, 16)
+    local jumpPower = math.max(hum.UseJumpPower and hum.JumpPower or 50, 50)
+    local state = hum:GetState()
+    if state == Enum.HumanoidStateType.Jumping then Guard.lastJump = now end
+
+    if on("teleport") and Guard.lastPos then
+        if now - Guard.revertAt > 2 then Guard.reverts = 0 end
+        if (pos - Guard.lastPos).Magnitude > math.max(45, (own * 4 + 300) * dt) then
+            -- after three tries the server clearly insists, so accept the new place
+            if Guard.reverts < 3 then
+                Guard.reverts, Guard.revertAt = Guard.reverts + 1, now
+                root.CFrame = CFrame.new(Guard.lastPos) * root.CFrame.Rotation
+                root.AssemblyLinearVelocity = Vector3.zero
+                return
+            end
+            Guard.reverts = 0
+        end
+    end
+    Guard.lastPos = pos
+
+    local flung = flatSpeed(vel) > own * 1.6 + 60 or vel.Y > jumpPower * 1.3 + 80 or spin.Magnitude > 80
+    if flung and on("fling") then
+        root.AssemblyLinearVelocity = Vector3.zero
+        root.AssemblyAngularVelocity = Vector3.zero
+        if Guard.stable and (pos - Guard.stable.Position).Magnitude > 20 then Guard.home() end
+        return
+    end
+    if on("push") then
+        local limit = hum.MoveDirection.Magnitude > 0.05 and own * 1.4 + 12 or 25
+        if flatSpeed(vel) > limit then
+            local keepDir = hum.MoveDirection * own
+            root.AssemblyLinearVelocity = Vector3.new(keepDir.X, vel.Y, keepDir.Z)
+        end
+    end
+    if on("lift") and not on("infJump") and not on("float") and vel.Y > 8 and state == Enum.HumanoidStateType.Freefall
+        and now - Guard.lastJump > jumpPower / math.max(workspace.Gravity, 1) + 0.4 then
+        local v = root.AssemblyLinearVelocity
+        root.AssemblyLinearVelocity = Vector3.new(v.X, 0, v.Z)
+    end
+
+    if not flung and hum.FloorMaterial ~= Enum.Material.Air and pos.Y > killY + 90 and now - Guard.stableAt > 0.25 then
+        Guard.stable, Guard.stableAt = root.CFrame, now
+    end
+end
+
+------------------------------------------------
+-- TRAVEL (every way of moving to a saved place)
+------------------------------------------------
+-- a seat is welded to the character: without this the car would be dragged along
+function Travel.unseat(hum)
+    local seat = hum.SeatPart
+    if not seat then return end
+    local weld = seat:FindFirstChild("SeatWeld")
+    if weld then pcall(function() weld:Destroy() end) end
+    hum.Sit = false
+end
+local UP = Vector3.new(0, 1, 0)
+local function wave(k, times) return math.sin(k * math.pi * (times or 1)) end
+Travel.modes = {
+    {id = "cframe", name = "CFrame فوري"},
+    {id = "pivot", name = "PivotTo"},
+    {id = "linear", name = "Tween ثابت", at = function(j, k) return j.from:Lerp(j.to, k) end},
+    {id = "smooth", name = "Tween ناعم", at = function(j, k) return j.from:Lerp(j.to, k * k * (3 - 2 * k)) end},
+    {id = "back", name = "Tween ارتداد", at = function(j, k)
+        local q = k - 1
+        return j.from:Lerp(j.to, 1 + 2.7 * q * q * q + 1.7 * q * q)
+    end},
+    {id = "blink", name = "خطوات", at = function(j, k)
+        local steps = math.max(2, math.ceil(j.distance / 25))
+        return j.from:Lerp(j.to, math.floor(k * steps) / steps)
+    end},
+    {id = "over", name = "من فوق", via = function(j) return math.max(j.from.Y, j.to.Y) + 80 end},
+    {id = "under", name = "من تحت", via = function(j)
+        return math.max(workspace.FallenPartsDestroyHeight + 40, math.min(j.from.Y, j.to.Y) - 60)
+    end},
+    {id = "arc", name = "قوس", at = function(j, k)
+        return j.from:Lerp(j.to, k) + UP * (wave(k) * math.clamp(j.distance * 0.3, 10, 120))
+    end},
+    {id = "spiral", name = "لولبي", at = function(j, k)
+        local turn, wide = k * math.pi * 2 * math.max(2, j.distance / 80), wave(k) * 9
+        return j.from:Lerp(j.to, k) + j.side * (math.cos(turn) * wide) + UP * (math.sin(turn) * wide + wide)
+    end},
+    {id = "hops", name = "نطات", at = function(j, k)
+        return j.from:Lerp(j.to, k) + UP * (math.abs(wave(k, math.max(1, math.ceil(j.distance / 40)))) * 14)
+    end},
+    {id = "walk", name = "مشي ذكي"},
+}
+function Travel.mode()
+    for _, m in ipairs(Travel.modes) do if m.id == Store.data.travel then return m end end
+    return Travel.modes[1]
+end
+function Travel.finish(arrived)
+    local j = Travel.job
+    if not j then return end
+    Travel.job = nil
+    Travel.release()
+    Travel.arrived = arrived
+    Guard.lastPos = nil
+    if arrived then Guard.stable = CFrame.new(j.to) end
+    if not on("noclip") then Collide.restore("mine") end
+    if j.root.Parent then
+        j.root.AssemblyLinearVelocity = Vector3.zero
+        j.root.AssemblyAngularVelocity = Vector3.zero
+    end
+end
+function Travel.cancel() Travel.finish(false) end
+
+function Travel.go(to, forced)
+    local root, hum = body()
+    if not root then notify("شخصيتك مو جاهزة") return false end
+    if Hide.active then notify("ارجع من الاختباء أول") return false end
+    if to.X ~= to.X or to.Y ~= to.Y or to.Z ~= to.Z then notify("إحداثيات المكان خربانة، احذفه") return false end
+    Travel.cancel()
+    for _, id in ipairs({"fly", "freecam", "follow"}) do if on(id) then Controls[id].set(false, true) end end
+    Travel.unseat(hum)
+    local mode = forced or Travel.mode()
+    local from = root.Position
+    local gap = to - from
+    local flat = Vector3.new(gap.X, 0, gap.Z)
+    local face = flat.Magnitude > 1 and flat.Unit or nil
+    local j = {
+        root = root, hum = hum, mode = mode, from = from, to = to, distance = gap.Magnitude, length = gap.Magnitude,
+        time = 0, held = 0, face = face, side = face and Vector3.new(-face.Z, 0, face.X) or Vector3.new(1, 0, 0),
+        turn = root.CFrame.Rotation,
+    }
+    if mode.via then
+        local y = mode.via(j)
+        j.points = {from, Vector3.new(from.X, y, from.Z), Vector3.new(to.X, y, to.Z), to}
+        j.length = math.abs(y - from.Y) + flat.Magnitude + math.abs(y - to.Y)
+    end
+    j.landing = not mode.at and not mode.via and mode.id ~= "walk"
+    j.duration = math.max(j.length / S.travelSpeed, 0.15)
+    Travel.job, Travel.arrived = j, false
+    -- maps with streaming load the target late; ask for it now
+    task.spawn(function() pcall(function() lp:RequestStreamAroundAsync(to, 5) end) end)
+    if mode.id == "walk" then Travel.plan(j) end
+    return true
+end
+-- position after a part of the way on a path made of straight lines
+local function along(points, distance)
+    for i = 1, #points - 1 do
+        local part = points[i + 1] - points[i]
+        if distance <= part.Magnitude then
+            return part.Magnitude > 0 and points[i] + part.Unit * distance or points[i]
+        end
+        distance = distance - part.Magnitude
+    end
+    return points[#points]
+end
+-- true while this frame belongs to the trip, so guards and movement stay out of the way
+function Travel.step(dt, char)
+    local j = Travel.job
+    if j.mode.id == "walk" then return end
+    if not j.root.Parent or j.hum.Health <= 0 then Travel.cancel() return end
+    local pos = j.to
+    if not j.landing then
+        j.time = j.time + dt
+        local k = math.min(j.time / j.duration, 1)
+        pos = j.points and along(j.points, k * j.length) or j.mode.at(j, k)
+        if k >= 1 then j.landing, pos = true, j.to end
+    else
+        -- stay above the place until its floor exists, otherwise the character falls through
+        j.held = j.held + dt
+        if j.held > 0.15 and (j.held > 4 or Travel.floor(j.to, char)) then
+            j.root.CFrame = CFrame.new(j.to) * j.turn
+            Travel.finish(true)
+            return
+        end
+    end
+    local cf = j.face and not j.landing and CFrame.lookAt(pos, pos + j.face) or CFrame.new(pos) * j.turn
+    if j.mode.id == "pivot" then char:PivotTo(cf) else j.root.CFrame = cf end
+    j.root.AssemblyLinearVelocity = Vector3.zero
+    j.root.AssemblyAngularVelocity = Vector3.zero
+end
+function Travel.floor(at, char)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {char}
+    return workspace:Raycast(at + Vector3.new(0, 1, 0), Vector3.new(0, -30, 0), params) ~= nil
+end
+
+-- STEERING: the joystick code rewrites the walking direction in every render step.
+-- Ours is written right after it, and once more just before physics.
+local Steer = {}
+function Steer.apply()
+    if not Steer.dir or not alive then return end
+    local _, hum = body()
+    if not hum then return end
+    lp:Move(Steer.dir, false)
+    hum:Move(Steer.dir, false)
+end
+RunService:BindToRenderStep("VC9_Steer", Enum.RenderPriority.Character.Value, Steer.apply)
+track(RunService.Stepped:Connect(Steer.apply))
+
+function Travel.release()
+    if Steer.owner == "walk" then Steer.dir, Steer.owner = nil, nil end
+end
+
+-- WALKING: real route -> route in shorter parts -> straight line -> glide over the route
+function Travel.plan(j)
+    j.route, j.stuck = nil, 0
+    task.spawn(function()
+        local from = j.root.Position
+        local function compute(goal)
+            local ok, points = pcall(function()
+                local path = game:GetService("PathfindingService"):CreatePath({
+                    AgentCanJump = true, AgentCanClimb = true, AgentRadius = 1.5, AgentHeight = 5,
+                })
+                path:ComputeAsync(from, goal)
+                return path.Status == Enum.PathStatus.Success and path:GetWaypoints() or nil
+            end)
+            return ok and points and #points > 1 and points or nil
+        end
+        local route, part = nil, false
+        for _, share in ipairs({1, 0.5, 0.25}) do -- far or unloaded places have no full route yet
+            local goal = from:Lerp(j.to, share)
+            local ground = Travel.ground(goal, j.hum.Parent)
+            route, part = compute(ground or goal), share < 1
+            if Travel.job ~= j then return end
+            if route then break end
+        end
+        if not route then
+            route, part = {{Position = from}, {Position = j.to}}, false
+            if not j.told then notify("ما فيه طريق واضح، أمشي له مباشرة") end
+            j.told = true
+        end
+        j.route, j.next, j.part = route, 2, part
+        if route[2].Action == Enum.PathWaypointAction.Jump then j.hum.Jump = true end
+    end)
+end
+function Travel.ground(at, char)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {char}
+    local hit = workspace:Raycast(at + Vector3.new(0, 4, 0), Vector3.new(0, -60, 0), params)
+    return hit and hit.Position
+end
+-- half of the body above the floor, so a glide neither sinks nor floats
+local function standing(j)
+    return j.hum.RigType == Enum.HumanoidRigType.R6 and 3 or j.hum.HipHeight + j.root.Size.Y / 2
+end
+track(RunService.Heartbeat:Connect(function(dt)
+    local j = Travel.job
+    if not j or j.mode.id ~= "walk" or not j.route then
+        if Steer.owner == "walk" then Steer.dir, Steer.owner = nil, nil end
+        return
+    end
+    if not j.root.Parent or j.hum.Health <= 0 then Travel.cancel() return end
+    local point = j.route[j.next]
+    if not point then
+        if j.part then Travel.plan(j) else Travel.finish(true) end
+        return
+    end
+    local pos = j.root.Position
+    local flat = Vector3.new(point.Position.X - pos.X, 0, point.Position.Z - pos.Z)
+    if flat.Magnitude < (j.glide and 0.6 or 3) then
+        j.next, j.stuck = j.next + 1, 0
+        local after = j.route[j.next]
+        if after and after.Action == Enum.PathWaypointAction.Jump then j.hum.Jump = true end
+        return
+    end
+    Steer.dir, Steer.owner = flat.Unit, "walk"
+    if j.glide then
+        local move = math.min(math.max(j.hum.WalkSpeed, 16) * dt, flat.Magnitude)
+        local floor = Travel.ground(pos + flat.Unit * move, j.hum.Parent)
+        local y = floor and floor.Y + standing(j) or pos.Y + (j.to.Y - pos.Y) * math.min(move / flat.Magnitude, 1)
+        local at = Vector3.new(pos.X, y, pos.Z) + flat.Unit * move
+        j.root.CFrame = CFrame.lookAt(at, at + flat.Unit)
+        j.root.AssemblyLinearVelocity = Vector3.zero
+        Guard.lastPos = nil
+        return
+    end
+    -- measured from real movement, not from what the character was told to do
+    j.clock = (j.clock or 0) + dt
+    if j.clock < 0.5 then return end
+    local moved = j.mark and Vector3.new(pos.X - j.mark.X, 0, pos.Z - j.mark.Z).Magnitude or 99
+    j.mark, j.clock = pos, 0
+    j.stuck = moved < 2 and j.stuck + 1 or 0
+    if j.stuck == 1 then j.hum.Jump = true end
+    if j.stuck >= 3 then
+        j.tries = (j.tries or 0) + 1
+        if j.tries == 1 then Travel.plan(j) else j.glide = true end
+    end
+end))
+
+------------------------------------------------
+-- ANTI BANG
+------------------------------------------------
+function Hide.isFriend(p)
+    if Hide.friends[p.UserId] == nil then
+        Hide.friends[p.UserId] = false
+        task.spawn(function()
+            local ok, res = pcall(function() return lp:IsFriendsWith(p.UserId) end)
+            Hide.friends[p.UserId] = ok and res == true
+        end)
+    end
+    return Hide.friends[p.UserId]
+end
+function Hide.enter(p)
+    local root, hum = body()
+    if not root or Hide.active then return end
+    if Fly.rig then Controls.fly.set(false, true) end
+    if on("follow") then Controls.follow.set(false, true) end
+    if on("freecam") then Controls.freecam.set(false, true) end
+    Travel.cancel()
+    Travel.unseat(hum)
+    Hide.saved = root.CFrame
+    local y = math.max(workspace.FallenPartsDestroyHeight + 60, root.Position.Y - 450)
+    Hide.spot = CFrame.new(root.Position.X, y, root.Position.Z)
+    Hide.active, Hide.attacker, Hide.started, Hide.away, Hide.near = true, p, os.clock(), 0, {}
+    notify(p and ("اختبأت من " .. p.Name) or "اختبأت تحت الماب")
+end
+function Hide.leave(text)
+    if not Hide.active then return end
+    Hide.active, Hide.attacker, Hide.near, Hide.healing = false, nil, {}, false
+    Hide.readyAt = os.clock() + 2
+    warp(Hide.saved + Vector3.new(0, 2, 0))
+    if text then notify(text) end
+end
+function Hide.holdStep(dt, root)
+    root.CFrame = Hide.spot
+    root.AssemblyLinearVelocity = Vector3.zero
+    root.AssemblyAngularVelocity = Vector3.zero
+    Guard.lastPos = nil
+    if not Hide.attacker then return end
+    -- the attacker must be away from both my old place and my hiding place
+    local other = Hide.attacker.Parent and bodyOf(Hide.attacker)
+    local gone = not other or ((other.Position - Hide.saved.Position).Magnitude > 25
+        and (other.Position - Hide.spot.Position).Magnitude > 25)
+    Hide.away = gone and Hide.away + dt or 0
+    if Hide.away > 3 and os.clock() - Hide.started > 5 then Hide.leave("راح، رجعتك مكانك") end
+end
+function Hide.scan(dt, root, hum)
+    if os.clock() < Hide.readyAt or hum.SeatPart then Hide.near = {} return end
+    for _, p in ipairs(Players:GetPlayers()) do
+        local other, otherHum = nil, nil
+        if p ~= lp and not Hide.ignored[p.UserId] then other, otherHum = bodyOf(p) end
+        if other and on("bangFriends") and Hide.isFriend(p) then other = nil end
+        if other and otherHum and otherHum.SeatPart then other = nil end
+        local d = other and (other.Position - root.Position).Magnitude or math.huge
+        local e = Hide.near[p]
+        if d > 5.5 then
+            Hide.near[p] = nil
+        elseif d < 4.5 then
+            if not e then
+                e = {time = 0, stuck = 0, flips = 0, idle = 0, sign = 0, last = d}
+                Hide.near[p] = e
+            end
+            e.time, e.idle = e.time + dt, e.idle + dt
+            local delta = d - e.last
+            if math.abs(delta) > 0.05 then
+                local sign = delta > 0 and 1 or -1
+                if e.sign ~= 0 and sign ~= e.sign then e.flips, e.idle = e.flips + 1, 0 end
+                e.sign = sign
+            end
+            if e.idle > 1.2 then e.flips = 0 end
+            e.last = d
+            e.stuck = d < 2 and e.stuck + dt or 0
+            -- repeated back-and-forth, or a body glued inside mine
+            if (e.time >= S.bangTime and e.flips >= 4) or e.stuck >= S.bangTime + 2 then
+                Hide.enter(p)
+                return
+            end
+        end
+    end
+end
+
+------------------------------------------------
+-- INVISIBLE (seat method): the body is left far away for everyone else, then a seat that exists
+-- only on my device becomes the root of my character, so the server receives no new positions
+------------------------------------------------
+function Ghost.look(char, v)
+    for part, old in pairs(Ghost.faded or {}) do if part.Parent then part.Transparency = old end end
+    Ghost.faded = {}
+    if not v then return end
+    for _, o in ipairs(char:GetDescendants()) do
+        if (o:IsA("BasePart") or o:IsA("Decal")) and o.Name ~= "HumanoidRootPart" and o.Transparency < 0.6 then
+            Ghost.faded[o] = o.Transparency
+            o.Transparency = 0.6
+        end
+    end
+end
+function Ghost.stop()
+    Ghost.ticket = (Ghost.ticket or 0) + 1
+    if Ghost.far and Ghost.root and Ghost.root.Parent then Ghost.root.CFrame = Ghost.real end
+    Ghost.far = nil
+    if Ghost.seat then Ghost.seat:Destroy() end
+    Ghost.seat = nil
+    Ghost.look(nil, false)
+    Guard.lastPos = nil
+end
+function Ghost.start()
+    local root, hum, char = body()
+    local torso = char and (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
+    if not torso then notify("شخصيتك مو جاهزة") return false end
+    if Hide.active then notify("ارجع من الاختباء أول") return false end
+    Travel.cancel()
+    if on("fly") then Controls.fly.set(false, true) end
+    Travel.unseat(hum)
+    Ghost.stop()
+    local ticket = Ghost.ticket
+    Ghost.root, Ghost.real = root, root.CFrame
+    Ghost.far = CFrame.new(root.Position + Vector3.new(0, 90, 3500)) -- held by the frame loop
+    task.spawn(function()
+        task.wait(0.3) -- long enough for the server to receive the far position
+        if not alive or ticket ~= Ghost.ticket or not root.Parent then return end
+        local seat = new("Seat", {
+            Name = "VC9Seat", Anchored = false, CanCollide = false, CanTouch = false, CanQuery = false, Transparency = 1,
+            Size = Vector3.new(1, 1, 1), Disabled = true, RootPriority = 127, CFrame = torso.CFrame,
+        }, workspace)
+        new("Weld", {Part0 = seat, Part1 = torso}, seat)
+        Ghost.seat = seat
+        task.wait()
+        if not alive or ticket ~= Ghost.ticket then return end
+        Ghost.far = nil
+        seat.CFrame = Ghost.real
+        seat.AssemblyLinearVelocity = Vector3.zero
+        Guard.lastPos = nil
+        Ghost.look(char, true)
+        notify("اختفيت عن الناس")
+    end)
+end
+
+------------------------------------------------
+-- GOD MODE (humanoid swap): the server's damage reaches the old humanoid, mine keeps running
+------------------------------------------------
+local God = {touch = {}, deaths = 0, diedAt = 0, readyAt = 0}
+function God.apply()
+    local root, hum, char = body()
+    if not root then notify("شخصيتك مو جاهزة") return false end
+    if God.owner == char then return end
+    local cam = workspace.CurrentCamera
+    if on("fly") then Controls.fly.set(false, true) end
+    Travel.cancel()
+    God.swapping = true -- the player's character is set twice below; that is not a respawn
+    local view = cam and cam.CFrame
+    local ok, err = pcall(function()
+        local fresh = hum:Clone()
+        fresh.Parent = char
+        lp.Character = nil
+        for _, state in ipairs({"Dead", "FallingDown", "Ragdoll"}) do
+            fresh:SetStateEnabled(Enum.HumanoidStateType[state], false)
+        end
+        fresh.BreakJointsOnDeath = false
+        hum:Destroy()
+        lp.Character = char
+        if cam then
+            cam.CameraSubject = fresh
+            cam.CFrame = view
+        end
+        God.owner, God.hum = char, fresh
+        if Move.original and Move.original.hum == hum then Move.original.hum = fresh end
+    end)
+    if lp.Character ~= char then lp.Character = char end
+    task.spawn(function()
+        local animate = char:FindFirstChild("Animate")
+        if animate then
+            animate.Disabled = true
+            task.wait()
+            animate.Disabled = false
+        end
+        task.wait(0.4)
+        God.swapping = false
+    end)
+    if not ok then
+        warn("[VC9] god: " .. tostring(err))
+        notify("God Mode ما ضبط بهذا الماب")
+        return false
+    end
+end
+function God.hold(hum)
+    if on("god") and hum.Health < 1e8 then
+        hum.MaxHealth = math.huge
+        hum.Health = math.huge
+    end
+end
+function God.stop()
+    local _, hum = body()
+    if hum and God.hum == hum then
+        hum.MaxHealth = 100
+        hum.Health = 100
+        notify("يرجع كل شي طبيعي بعد ما ترسبن")
+    end
+end
+
+-- separate helpers
+function God.shield(char)
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") and part.CanTouch and not part:FindFirstAncestorOfClass("Tool") then
+            God.touch[part] = true
+            part.CanTouch = false
+        end
+    end
+end
+function God.drop()
+    for part in pairs(God.touch) do if part.Parent then part.CanTouch = true end end
+    God.touch = {}
+end
+function God.slow()
+    local root, hum, char = body()
+    if not root then return end
+    if on("noTouch") then God.shield(char) end
+    local health = hum.Health / math.max(hum.MaxHealth, 1) * 100
+    if on("heal") and not Hide.active and health < S.godAt and os.clock() > God.readyAt then
+        Hide.enter(nil)
+        Hide.healing = true
+        notify("صحتك نزلت، خبيتك لين ترجع")
+    end
+    if Hide.active and Hide.healing then
+        local waited = os.clock() - Hide.started
+        if health >= 90 or waited > 90 then
+            God.readyAt = os.clock() + (health >= 90 and 3 or 30)
+            Hide.leave("رجعت، صحتك " .. math.floor(health) .. "%")
+        end
+    end
+end
+function God.land(root, char)
+    if not on("god") or Fly.rig then return end
+    local v = root.AssemblyLinearVelocity
+    if v.Y > -60 then return end
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {char}
+    if workspace:Raycast(root.Position, Vector3.new(0, v.Y * 0.12 - 6, 0), params) then
+        root.AssemblyLinearVelocity = Vector3.new(v.X, -18, v.Z)
+    end
+end
+function God.died()
+    if not on("comeBack") or God.back then return end
+    local now = os.clock()
+    God.deaths = now - God.diedAt < 15 and God.deaths + 1 or 1
+    God.diedAt = now
+    if God.deaths <= 3 then God.back = Guard.stable end
+end
+function God.respawned()
+    local back = God.back
+    God.back = nil
+    if back and on("comeBack") and warp(back + Vector3.new(0, 3, 0)) then notify("رجعتك مكانك قبل الموت") end
+    if on("god") then God.apply() end
+    if on("ghost") then
+        task.wait(0.6)
+        if alive and on("ghost") then Ghost.start() end
+    end
+end
+
+-- FLOAT: stands at one height in the air; every jump raises it
+local Float = {jumpAt = 0}
+function Float.step(dt, root)
+    if not on("float") or Fly.rig then Float.y = nil return end
+    local y = root.Position.Y
+    if not Float.y or math.abs(Float.y - y) > 60 then Float.y = y end
+    local v = root.AssemblyLinearVelocity
+    local lift = math.clamp((Float.y - y) * 10, -60, 80) + workspace.Gravity * dt
+    root.AssemblyLinearVelocity = Vector3.new(v.X, lift, v.Z)
+end
+track(UserInputService.JumpRequest:Connect(function()
+    if not on("float") or not Float.y or os.clock() - Float.jumpAt < 0.2 then return end
+    Float.jumpAt = os.clock()
+    local _, hum = body()
+    if hum then Float.y = Float.y + math.max(hum.UseJumpPower and hum.JumpPower / 3.5 or 15, 10) end
+end))
+
+------------------------------------------------
+-- PAGE: HOME
+------------------------------------------------
+local home = UI.page("home", "🏠 الرئيسية")
+do
+    local hero = shade(outline(round(frame({Size = UDim2.new(1, 0, 0, 64)}, home), 15)), 205)
+    Theme.watch(function() hero.BackgroundColor3 = Theme.accent() end)
+    local face = round(new("ImageLabel", {
+        Size = UDim2.fromOffset(46, 46), Position = UDim2.new(1, -56, 0, 9), BackgroundColor3 = C.side, BorderSizePixel = 0,
+        Image = "rbxthumb://type=AvatarHeadShot&id=" .. lp.UserId .. "&w=150&h=150",
+    }, hero), 23)
+    outline(face)
+    label({Size = UDim2.new(1, -170, 0, 22), Position = UDim2.fromOffset(102, 12), Text = (tonumber(os.date("%H")) < 12 and "صباح النور، " or "مساء النور، ") .. lp.DisplayName, TextSize = 17, Font = Enum.Font.GothamBlack}, hero)
+    label({Size = UDim2.new(1, -170, 0, 16), Position = UDim2.fromOffset(102, 36), Text = "اختر ميزتك من فوق، ولون القائمة من تحت", TextSize = 12}, hero)
+    local gift = label({Size = UDim2.fromOffset(90, 64), Position = UDim2.fromOffset(128, 0), Text = "🎁 ⛄", TextSize = 28, TextXAlignment = Enum.TextXAlignment.Left}, hero)
+    Decor.swap(gift, "🎁 ⛄", "🚀")
+    local switch = round(press({Size = UDim2.fromOffset(104, 34), Position = UDim2.fromOffset(12, 15), TextSize = 12, BackgroundColor3 = C.side}, hero), 11)
+    Decor.swap(switch, "🌙 ثيم عادي", "🎄 ثيم كرسمس")
+    switch.Activated:Connect(function() UI.switchTheme() end)
+    Decor.refresh()
+end
+local homeFacts = UI.chips(home, {"الماب", "اللاعبين", "جلستك", "الشغال"})
+-- background color: hue left to right, strength top to bottom, brightness on the bar
+do
+    local card = outline(round(frame({Size = UDim2.new(1, 0, 0, 134)}, home), 15))
+    local white, black = rgb(255, 255, 255), rgb(0, 0, 0)
+    local square = round(frame({
+        Size = UDim2.fromOffset(320, 114), Position = UDim2.new(1, -330, 0, 10), BackgroundColor3 = white, Active = true,
+    }, card), 10)
+    local rainbow = {}
+    for i = 0, 6 do rainbow[i + 1] = ColorSequenceKeypoint.new(i / 6, Color3.fromHSV(i / 6 % 1, 1, 1)) end
+    new("UIGradient", {Color = ColorSequence.new(rainbow)}, square)
+    local fade = round(frame({Size = UDim2.fromScale(1, 1), BackgroundColor3 = white}, square), 10)
+    new("UIGradient", {Rotation = 90, Transparency = NumberSequence.new(1, 0)}, fade)
+    local function marker(parent)
+        local m = round(frame({
+            Size = UDim2.fromOffset(16, 16), AnchorPoint = Vector2.new(0.5, 0.5), BackgroundColor3 = white, ZIndex = 3,
+        }, parent), 8)
+        new("UIStroke", {Thickness = 2, Color = black, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, m)
+        return m
+    end
+    local dot = marker(square)
+
+    label({Size = UDim2.new(1, -400, 0, 22), Position = UDim2.fromOffset(56, 10), Text = "لون الخلفية", Font = Enum.Font.GothamBold}, card)
+    local preview = outline(round(frame({Size = UDim2.fromOffset(36, 26), Position = UDim2.fromOffset(12, 8), BackgroundColor3 = black}, card), 8))
+    label({Size = UDim2.new(1, -356, 0, 16), Position = UDim2.fromOffset(12, 38), Text = "الإضاءة", TextSize = 11, TextColor3 = C.dim}, card)
+    local hit = frame({Size = UDim2.new(1, -372, 0, 28), Position = UDim2.fromOffset(20, 53), BackgroundTransparency = 1, Active = true}, card)
+    local bar = round(frame({Size = UDim2.new(1, 0, 0, 12), Position = UDim2.new(0, 0, 0.5, -6), BackgroundColor3 = white}, hit), 6)
+    new("UIGradient", {Color = ColorSequence.new(black, white)}, bar)
+    local knob = marker(bar)
+
+    local h, s, v, paintedAt = 0, 0, 0, 0
+    local function show()
+        local color = Color3.fromHSV(h, s, v)
+        dot.Position, knob.Position = UDim2.fromScale(h, 1 - s), UDim2.fromScale(v, 0.5)
+        dot.BackgroundColor3, preview.BackgroundColor3 = Color3.fromHSV(h, s, 1), color
+        bar.BackgroundColor3 = Color3.fromHSV(h, s, 1)
+    end
+    local function load()
+        local b = Store.data.back
+        if b.h then
+            h, s, v = b.h, b.s, b.v
+        else
+            h, s, v = C.bg:ToHSV()
+            v = math.max(v, 0.35) -- a first pick on a nearly black bar would look like nothing happened
+        end
+        show()
+        if not b.h then preview.BackgroundColor3 = C.bg end
+    end
+    -- repainting the whole window on every finger move would stutter
+    local function apply(now)
+        show()
+        if not now and os.clock() - paintedAt < 0.07 then return end
+        paintedAt = os.clock()
+        Theme.back(h, s, v)
+    end
+    local function part(x, from, size) return math.clamp((x - from) / math.max(size, 1), 0, 1) end
+    local function pick(i)
+        h = math.min(part(i.Position.X, square.AbsolutePosition.X, square.AbsoluteSize.X), 0.999)
+        s = 1 - part(i.Position.Y, square.AbsolutePosition.Y, square.AbsoluteSize.Y)
+        apply(false)
+    end
+    local function light(i)
+        v = part(i.Position.X, bar.AbsolutePosition.X, bar.AbsoluteSize.X)
+        apply(false)
+    end
+    local function done()
+        home.ScrollingEnabled = true
+        apply(true)
+    end
+    UI.capture(square, function(i) home.ScrollingEnabled = false pick(i) end, pick, done)
+    UI.capture(hit, function(i) home.ScrollingEnabled = false light(i) end, light, done)
+    local reset = round(press({Size = UDim2.new(1, -356, 0, 30), Position = UDim2.fromOffset(12, 92), Text = "رجّع لون الثيم", TextSize = 12}, card), 9)
+    reset.Activated:Connect(Theme.plain)
+    Theme.onSet = load
+    load()
+end
+UI.buttons(home, {
+    {"طفّ كل شي", function()
+        for _, ctl in pairs(Controls) do ctl.set(false, true) end
+        Hide.leave()
+        Travel.cancel()
+        notify("طفيت كل الميزات")
+    end, danger = true},
+    {"رجعني لمكان آمن", function()
+        if Hide.active then Hide.leave("رجعت") elseif not Guard.home() then notify("ما عندي مكان محفوظ") end
+    end},
+})
+UI.buttons(home, {
+    {"ادخل نفس السيرفر", function()
+        Store.save()
+        TeleportService:TeleportToPlaceInstance(game.PlaceId, game.JobId, lp)
+    end},
+    {"سيرفر جديد", function()
+        Store.save()
+        TeleportService:Teleport(game.PlaceId, lp)
+    end},
+})
+
+-- full brightness (the game's own lighting is remembered and restored)
+local Bright = {values = {Brightness = 2.5, ClockTime = 13, FogEnd = 100000, Ambient = rgb(170, 170, 170), OutdoorAmbient = rgb(170, 170, 170)}}
+function Bright.apply()
+    for prop, v in pairs(Bright.values) do
+        if Lighting[prop] ~= v then Lighting[prop] = v end
+    end
+end
+function Bright.set(v)
+    if v then
+        if on("night") then Controls.night.set(false, true) end
+        Bright.saved = {}
+        for prop in pairs(Bright.values) do Bright.saved[prop] = Lighting[prop] end
+        Bright.apply()
+    elseif Bright.saved then
+        for prop, old in pairs(Bright.saved) do Lighting[prop] = old end
+        Bright.saved = nil
+    end
+end
+
+------------------------------------------------
+-- PAGE: PROTECTION
+------------------------------------------------
+local shield = UI.page("shield", "🔒 الحماية")
+UI.section(shield, "God Mode و Invisible")
+UI.toggle(shield, {id = "god", name = "God Mode", desc = "يبدل نظام صحتك بنسخة ما تموت",
+    change = function(v)
+        if v then return God.apply() end
+        God.stop()
+    end})
+UI.toggle(shield, {id = "ghost", name = "Invisible", desc = "جسمك يبقى بعيد عند الناس، وأنت تلعب بمكانك",
+    change = function(v)
+        if v then return Ghost.start() end
+        Ghost.stop()
+    end})
+UI.toggle(shield, {id = "noTouch", keep = true, name = "مضاد اللمس", desc = "ضد اللافا والبلوكات القاتلة، ويوقف لقط الأشياء",
+    change = function(v) if v then God.slow() else God.drop() end end})
+UI.toggle(shield, {id = "comeBack", keep = true, name = "رجوع بعد الموت", desc = "ترسبن وترجع لمكانك على طول"})
+UI.toggle(shield, {id = "heal", keep = true, name = "تعافي تلقائي", desc = "يخبيك إذا نزلت صحتك (ما يشتغل مع God Mode)"})
+UI.slider(shield, {id = "godAt", name = "يخبيك إذا الصحة أقل من", min = 5, max = 90, default = 40, unit = "%", change = function(v) S.godAt = v end})
+UI.section(shield, "مضاد البانق")
+UI.toggle(shield, {id = "antiBang", keep = true, name = "Anti Bang", desc = "يخبيك تحت الماب إذا أحد لصق فيك، ويرجعك لحاله",
+    change = function(v)
+        Hide.near = {}
+        if not v then Hide.leave("رجعت مكانك") end
+    end})
+UI.toggle(shield, {id = "bangFriends", keep = true, name = "تجاهل أصدقائي", desc = "ما يختبئ من اللي عندك بقائمة الأصدقاء"})
+UI.slider(shield, {id = "bangTime", name = "المدة قبل الاختباء", min = 1, max = 6, default = 2, unit = " ث",
+    change = function(v) S.bangTime = v end})
+UI.buttons(shield, {
+    {"اختبئ الحين", function() Hide.enter(nil) end},
+    {"ارجع مكاني", function() if Hide.active then Hide.leave("رجعت مكانك") else notify("مو مختبئ") end end},
+})
+UI.section(shield, "مضادات")
+UI.toggle(shield, {id = "fling", keep = true, name = "مضاد الفلينق", desc = "يلغي التصادم مع اللاعبين ويوقف أي رمية",
+    change = function(v) if not v then Collide.restore("others") end end})
+UI.toggle(shield, {id = "void", keep = true, name = "مضاد الفويد", desc = "يرجعك لآخر أرض وقفت عليها"})
+UI.toggle(shield, {id = "sit", keep = true, name = "مضاد الجلوس", desc = "طفّه إذا بتركب سيارة أو كرسي",
+    change = function(v)
+        local _, hum = body()
+        if hum then hum:SetStateEnabled(Enum.HumanoidStateType.Seated, not v) end
+    end})
+UI.toggle(shield, {id = "teleport", keep = true, name = "مضاد النقل بالقوة", desc = "طفّه قبل الأبواب اللي تنقلك",
+    change = function() Guard.lastPos, Guard.reverts = nil, 0 end})
+UI.toggle(shield, {id = "push", keep = true, name = "مضاد الدفع", desc = "يلغي الدفع والـ Knockback"})
+UI.toggle(shield, {id = "lift", keep = true, name = "مضاد الرفع", desc = "يلغي الرفع اللي ما جاء من قفزتك"})
+UI.toggle(shield, {id = "glitch", keep = true, name = "مضاد الجليتش", desc = "يرجعك إذا خربت إحداثيات شخصيتك"})
+
+------------------------------------------------
+-- PAGE: MOVEMENT
+------------------------------------------------
+local moving = UI.page("move", "👟 الحركة")
+UI.toggle(moving, {id = "walk", keep = true, name = "سرعة المشي", desc = "ترجع سرعة اللعبة الأصلية إذا طفيته",
+    change = function(v) Move.toggle("walk", v) end})
+UI.slider(moving, {id = "walk", name = "السرعة", min = 16, max = 300, default = 32, change = function(v) S.walk = v end})
+UI.toggle(moving, {id = "jump", keep = true, name = "قوة القفز", desc = "ترجع القفزة الأصلية إذا طفيته",
+    change = function(v) Move.toggle("jump", v) end})
+UI.slider(moving, {id = "jump", name = "القفز", min = 50, max = 300, default = 80, change = function(v) S.jump = v end})
+UI.toggle(moving, {id = "gravity", keep = true, name = "الجاذبية", desc = "أقل = قفزة أطول ونزول أبطأ",
+    change = function(v)
+        if v then gameGravity = workspace.Gravity else workspace.Gravity = gameGravity end
+    end})
+UI.slider(moving, {id = "gravity", name = "الجاذبية", min = 20, max = 300, default = 120, change = function(v) S.gravity = v end})
+UI.toggle(moving, {id = "float", name = "Float", desc = "توقف على الهواء، وكل نطة ترفعك"})
+UI.toggle(moving, {id = "infJump", keep = true, name = "قفز لا نهائي", desc = "اقفز وأنت بالهواء"})
+UI.toggle(moving, {id = "noclip", name = "Noclip", desc = "تعبر الجدران، ويرجع التصادم إذا طفيته",
+    change = function(v) if not v then Collide.restore("mine") end end})
+
+UI.section(moving, "اكتب الرقم بنفسك (1 إلى 999)")
+local function typedNumber(id, what)
+    return function(text)
+        local n = tonumber(string.match(text, "%d+"))
+        if not n or n < 1 or n > 999 then notify("اكتب رقم من 1 إلى 999") return end
+        S[id] = n
+        if not on(id) then Controls[id].set(true, true) end
+        notify(what .. " صارت " .. n)
+    end
+end
+UI.input(moving, "السرعة [1-999]", typedNumber("walk", "السرعة"))
+UI.input(moving, "النط [1-999]", typedNumber("jump", "قوة النط"))
+
+------------------------------------------------
+-- PAGE: FLIGHT
+------------------------------------------------
+local flying = UI.page("fly", "🦌 الطيران")
+UI.toggle(flying, {id = "fly", name = "طيران", desc = "العصا للحركة، والأسهم للارتفاع",
+    change = function(v)
+        Fly.resume = false
+        if v then return Fly.start() end
+        Fly.stop()
+    end})
+UI.slider(flying, {id = "flySpeed", name = "سرعة الطيران", min = 10, max = 300, default = 60, change = function(v) S.flySpeed = v end})
+UI.toggle(flying, {id = "flyCamera", keep = true, name = "اتجاه الكاميرا", desc = "تطير وين ما تناظر"})
+UI.toggle(flying, {id = "flyBoost", keep = true, name = "Boost", desc = "سرعة مضاعفة"})
+UI.slider(flying, {id = "boost", name = "قوة الـ Boost (25 = ضرب 2.5)", min = 11, max = 50, default = 25, change = function(v) S.boost = v end})
+UI.toggle(flying, {id = "cruise", name = "طيران تلقائي", desc = "يمشي قدام بدون العصا"})
+UI.toggle(flying, {id = "quickFly", keep = true, name = "زر طيران على الشاشة", desc = "تشغل وتطفي بدون ما تفتح القائمة",
+    change = function(v) quickFly.Visible = v end})
+
+------------------------------------------------
+-- PAGE: PLAYERS
+------------------------------------------------
+local people = UI.page("people", "👥 اللاعبين")
+local search = round(new("TextBox", {
+    Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = C.card, BorderSizePixel = 0, Text = "",
+    PlaceholderText = "ابحث باسم اللاعب", PlaceholderColor3 = C.dim, TextColor3 = C.text, TextSize = 13,
+    Font = Enum.Font.GothamMedium, ClearTextOnFocus = false,
+}, people), 10)
+local listBox = round(new("ScrollingFrame", {
+    Size = UDim2.new(1, 0, 0, 128), BackgroundColor3 = C.card, BorderSizePixel = 0, ScrollBarThickness = 3,
+    ScrollBarImageColor3 = C.raised, CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
+}, people), 10)
+new("UIListLayout", {Padding = UDim.new(0, 3), SortOrder = Enum.SortOrder.Name}, listBox)
+new("UIPadding", {
+    PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 5), PaddingLeft = UDim.new(0, 5), PaddingRight = UDim.new(0, 8),
+}, listBox)
+local personFacts = UI.facts(people, {"اللاعب", "معك من", "الصحة", "المسافة", "الأدوات"})
+
+function People.target()
+    return People.selected and Players:GetPlayerByUserId(People.selected)
+end
+-- the chosen player, or the nearest one when nobody valid is chosen
+function People.need()
+    if People.target() then return true end
+    local mine, best, distance = body(), nil, math.huge
+    for _, p in ipairs(Players:GetPlayers()) do
+        local other = p ~= lp and bodyOf(p)
+        local d = other and mine and (other.Position - mine.Position).Magnitude or math.huge
+        if other and (d < distance or not best) then best, distance = p, d end
+    end
+    if not best then notify("ما فيه لاعب ثاني بالسيرفر") return false end
+    People.selected = best.UserId
+    People.filter()
+    People.refresh()
+    People.paintIgnore()
+    notify("ما اخترت أحد، أخذت الأقرب: " .. best.Name)
+    return true
+end
+function People.filter()
+    local q = string.lower(search.Text)
+    for uid, row in pairs(People.rows) do
+        row.button.Visible = q == "" or string.find(row.search, q, 1, true) ~= nil
+        row.button.BackgroundColor3 = uid == People.selected and Theme.accent() or C.raised
+    end
+end
+function People.refresh()
+    local p = People.target()
+    local info = People.selected and People.info[People.selected]
+    if not info then
+        personFacts[1].Text = "اختر لاعب من القائمة"
+        for i = 2, 5 do personFacts[i].Text = "—" end
+        return
+    end
+    personFacts[1].Text = info.name .. (p and "" or " (طلع)")
+    personFacts[2].Text = clock((info.left or os.time()) - info.seen)
+    local root, hum = bodyOf(p)
+    local mine = body()
+    personFacts[3].Text = hum and (math.floor(hum.Health) .. " / " .. math.floor(hum.MaxHealth)) or "—"
+    personFacts[4].Text = root and mine and (math.floor((root.Position - mine.Position).Magnitude) .. " studs") or "—"
+    local tools = {}
+    if p then
+        for _, holder in ipairs({p.Character or false, p:FindFirstChild("Backpack") or false}) do
+            for _, t in ipairs(holder and holder:GetChildren() or {}) do
+                if t:IsA("Tool") then tools[#tools + 1] = t.Name end
+            end
+        end
+    end
+    personFacts[5].Text = #tools > 0 and table.concat(tools, ", ") or "—"
+end
+function People.add(p, already)
+    if p == lp then return end
+    local info = People.info[p.UserId]
+    if info then
+        info.seen, info.left, info.before = os.time(), nil, false
+        info.joins = info.joins + 1
+        if p.UserId == People.selected then notify("رجع " .. p.Name .. " للسيرفر") end
+    else
+        People.info[p.UserId] = {
+            name = p.Name, display = p.DisplayName, seen = os.time(), total = 0, leaves = 0,
+            joins = already and 0 or 1, before = already or false, -- "before": was here when the script started
+        }
+    end
+    if People.rows[p.UserId] then return end
+    local b = round(press({Name = string.lower(p.Name), Size = UDim2.new(1, 0, 0, 34)}, listBox), 8)
+    round(new("ImageLabel", {
+        Size = UDim2.fromOffset(26, 26), Position = UDim2.new(1, -31, 0, 4), BackgroundColor3 = C.card, BorderSizePixel = 0,
+        Image = "rbxthumb://type=AvatarHeadShot&id=" .. p.UserId .. "&w=48&h=48",
+    }, b), 13)
+    label({
+        Size = UDim2.new(1, -110, 1, 0), Position = UDim2.fromOffset(70, 0), TextSize = 12,
+        Text = p.DisplayName == p.Name and p.Name or (p.DisplayName .. "  @" .. p.Name),
+    }, b)
+    local time = label({
+        Size = UDim2.fromOffset(60, 34), Position = UDim2.fromOffset(10, 0), TextSize = 11, Text = "0:00",
+        TextXAlignment = Enum.TextXAlignment.Left,
+    }, b)
+    People.rows[p.UserId] = {button = b, time = time, search = string.lower(p.Name .. " " .. p.DisplayName)}
+    b.Activated:Connect(function()
+        People.selected = p.UserId
+        Aim.missing = false
+        People.filter()
+        People.refresh()
+        People.paintIgnore()
+        Aim.refresh()
+    end)
+end
+Theme.watch(People.filter)
+
+UI.buttons(people, {
+    {"روح له", function()
+        local root = bodyOf(People.target())
+        if not root then notify("اختر لاعب موجود") return end
+        if Hide.active then notify("ارجع من الاختباء أول") return end
+        warp(root.CFrame * CFrame.new(4, 0, 4))
+    end},
+    {"استثنِه من Anti Bang", function()
+        local id = People.selected
+        if not id then notify("اختر لاعب أول") return end
+        Hide.ignored[id] = not Hide.ignored[id] or nil
+        People.paintIgnore()
+    end},
+})
+do
+    local ignoreLabel = UI.section(people, "")
+    function People.paintIgnore()
+        local id = People.selected
+        ignoreLabel.Text = id and Hide.ignored[id] and "هذا اللاعب مستثنى من Anti Bang" or ""
+    end
+end
+UI.toggle(people, {id = "watch", name = "مراقبة", desc = "الكاميرا على اللي اخترته، أو الأقرب لك",
+    change = function(v)
+        if v and not People.need() then return false end
+        if not v then
+            local _, hum = body()
+            local cam = workspace.CurrentCamera
+            if hum and cam then cam.CameraSubject = hum end
+        end
+    end})
+UI.toggle(people, {id = "follow", name = "تتبع", desc = "تمشي وراه بمسافة، وينقلك له إذا بعد كثير",
+    change = function(v)
+        if v and not People.need() then return false end
+    end})
+UI.slider(people, {id = "followDistance", name = "مسافة التتبع", min = 5, max = 30, default = 6, change = function(v) S.followDistance = v end})
+
+function People.step(root, hum)
+    if on("watch") then
+        local _, other = bodyOf(People.target())
+        local cam = workspace.CurrentCamera
+        if other and cam and cam.CameraSubject ~= other then cam.CameraSubject = other end
+    end
+    if on("follow") and not Fly.rig then
+        local other = bodyOf(People.target())
+        if other and (other.Position - root.Position).Magnitude > 90 then
+            warp(other.CFrame * CFrame.new(0, 0, S.followDistance))
+        end
+    end
+end
+-- the joystick code rewrites the walking direction every frame, so ours is set right after it
+People.stuck = 0
+track(RunService.Stepped:Connect(function(_, dt)
+    if Steer.owner == "follow" then Steer.dir, Steer.owner = nil, nil end
+    if not on("follow") or Fly.rig or Hide.active or Travel.job then return end
+    local root, hum = body()
+    local other = root and bodyOf(People.target())
+    if not other then return end
+    local gap = other.Position - root.Position
+    local flat = Vector3.new(gap.X, 0, gap.Z)
+    if flat.Magnitude <= S.followDistance + 1 then People.stuck = 0 return end
+    Steer.dir, Steer.owner = flat.Unit, "follow"
+    Steer.apply()
+    local v = root.AssemblyLinearVelocity
+    People.stuck = Vector3.new(v.X, 0, v.Z).Magnitude < 2 and People.stuck + dt or 0
+    if People.stuck > 0.4 then
+        hum.Jump = true
+        People.stuck = 0
+    end
+end))
+
+-- target card: type the first letters of a name, or tap a player in the list
+do
+    local title = UI.section(people, "استهداف لاعب")
+    local card = outline(round(frame({Size = UDim2.new(1, 0, 0, 104)}, people), 15))
+    title.LayoutOrder, search.LayoutOrder, card.LayoutOrder = -5, -4, -3
+    search.PlaceholderText = "اكتب اسم اللاعب أو أول حروفه"
+    Aim.face = outline(round(new("ImageLabel", {
+        Size = UDim2.fromOffset(84, 84), Position = UDim2.new(1, -94, 0, 10), BackgroundColor3 = C.side, BorderSizePixel = 0, Image = "",
+    }, card), 16))
+    local function line(y, size, font, color)
+        return label({
+            Size = UDim2.new(1, -380, 0, 20), Position = UDim2.fromOffset(276, y), Text = "", TextSize = size, Font = font, TextColor3 = color,
+        }, card)
+    end
+    Aim.name = line(10, 16, Enum.Font.GothamBold, C.text)
+    Aim.tag = line(31, 11, Enum.Font.Gotham, C.dim)
+    Aim.status = line(54, 13, Enum.Font.GothamBold, C.text)
+    Aim.time = line(75, 12, Enum.Font.GothamMedium, C.dim)
+    local function flip(id) return function() Controls[id].set(not on(id)) end end
+    local list = {
+        {"روح له", function()
+            local root = bodyOf(People.target())
+            if not root then notify("اختر لاعب موجود") return end
+            if Hide.active then notify("ارجع من الاختباء أول") return end
+            warp(root.CFrame * CFrame.new(4, 0, 4))
+        end},
+        {"مراقبة", flip("watch"), "watch"}, {"تتبع", flip("follow"), "follow"}, {"قفل الكاميرا", flip("camLock"), "camLock"},
+    }
+    for i, item in ipairs(list) do
+        local column, row = (i - 1) % 2, math.floor((i - 1) / 2)
+        local b = round(press({
+            Size = UDim2.fromOffset(124, 38), Position = UDim2.fromOffset(column == 0 and 142 or 12, 10 + row * 46), Text = item[1], TextSize = 12,
+        }, card), 11)
+        b.Activated:Connect(function() run(item[1], item[2]) Aim.refresh() end)
+        if item[3] then Aim.buttons[item[3]] = b end
+    end
+end
+function Aim.refresh()
+    if Aim.id ~= People.selected then
+        Aim.id, Aim.seconds = People.selected, 0
+        Aim.face.Image = Aim.id and "rbxthumb://type=AvatarHeadShot&id=" .. Aim.id .. "&w=150&h=150" or ""
+    end
+    for id, b in pairs(Aim.buttons) do b.BackgroundColor3 = on(id) and Theme.accent() or C.raised end
+    local info = Aim.id and People.info[Aim.id]
+    Aim.name.Text = info and info.display or "ما اخترت أحد"
+    Aim.tag.Text = info and "@" .. info.name or ""
+    Aim.time.Text = info and "مدة الاستهداف: " .. clock(Aim.seconds) or ""
+    Aim.status.Text = Aim.missing and "🟡 ما فيه لاعب بهذا الاسم" or not info and "اكتب اسمه فوق"
+        or People.target() and "🟢 اللاعب متصل" or "🔴 طلع من السيرفر"
+end
+-- counts only while the target is in the server
+function Aim.tick()
+    if Aim.id and Aim.id == People.selected and People.target() then Aim.seconds = Aim.seconds + 1 end
+end
+function Aim.typed()
+    local q = string.match(string.lower(search.Text), "^%s*@?(.-)%s*$")
+    Aim.missing = false
+    if q ~= "" then
+        local found, score = nil, 0
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= lp then
+                for _, name in ipairs({string.lower(p.Name), string.lower(p.DisplayName)}) do
+                    local s = name == q and 2 or string.sub(name, 1, #q) == q and 1 or 0
+                    if s > score then found, score = p, s end
+                end
+            end
+        end
+        Aim.missing = found == nil
+        if found then People.selected = found.UserId end
+    end
+    People.filter()
+    People.refresh()
+    People.paintIgnore()
+    Aim.refresh()
+end
+search:GetPropertyChangedSignal("Text"):Connect(Aim.typed)
+Theme.watch(Aim.refresh)
+
+-- name tags
+local tags = new("Folder", {Name = "VC9_Tags"}, guiParent)
+local Tags = {list = {}}
+function Tags.clear()
+    for _, t in pairs(Tags.list) do t.gui:Destroy() end
+    Tags.list = {}
+end
+function Tags.step()
+    if not on("tags") and not on("esp") then return end
+    local mine = body()
+    local seen = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        local head = p ~= lp and p.Character and p.Character:FindFirstChild("Head")
+        if head then
+            seen[p] = true
+            local t = Tags.list[p]
+            if not t then
+                local bill = new("BillboardGui", {
+                    Size = UDim2.fromOffset(170, 20), StudsOffset = Vector3.new(0, 2.6, 0), AlwaysOnTop = true,
+                }, tags)
+                local text = label({
+                    Size = UDim2.fromScale(1, 1), TextSize = 12, TextXAlignment = Enum.TextXAlignment.Center,
+                }, bill)
+                text.TextStrokeTransparency = 0.5
+                t = {gui = bill, text = text}
+                Tags.list[p] = t
+            end
+            t.gui.Adornee = head
+            local d = mine and math.floor((head.Position - mine.Position).Magnitude)
+            local other = on("esp") and p.Character:FindFirstChildOfClass("Humanoid")
+            t.text.Text = p.Name .. (d and "  [" .. d .. "]" or "") .. (other and "  " .. math.floor(other.Health) .. " HP" or "")
+        end
+    end
+    for p, t in pairs(Tags.list) do
+        if not seen[p] then
+            t.gui:Destroy()
+            Tags.list[p] = nil
+        end
+    end
+end
+UI.toggle(people, {id = "tags", keep = true, name = "أسماء فوق اللاعبين", desc = "الاسم والمسافة من ورا الجدران",
+    change = function(v) if not v and not on("esp") then Tags.clear() end end})
+local espTitle = UI.section(people, "كشف اللاعبين")
+local Esp = {glow = {}, lines = {}}
+function Esp.wipe(kind)
+    for _, o in pairs(Esp[kind]) do o:Destroy() end
+    Esp[kind] = {}
+end
+UI.toggle(people, {id = "esp", keep = true, name = "ESP كل اللاعبين", desc = "جسمهم واسمهم وصحتهم ومسافتهم من ورا الجدران",
+    change = function(v)
+        if v then return end
+        Esp.wipe("glow")
+        if not on("tags") then Tags.clear() end
+    end})
+UI.toggle(people, {id = "espLines", keep = true, name = "خطوط ESP", desc = "خط من أسفل الشاشة لكل لاعب",
+    change = function(v) if not v then Esp.wipe("lines") end end})
+espTitle.LayoutOrder, UI.index[#UI.index].row.Parent.LayoutOrder = -2, -1 -- keep these at the top of the page
+function Esp.step()
+    if not on("esp") then return end
+    for p, h in pairs(Esp.glow) do
+        if not p.Parent or h.Adornee ~= p.Character then
+            h:Destroy()
+            Esp.glow[p] = nil
+        end
+    end
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= lp and p.Character then
+            local h = Esp.glow[p]
+            if not h then
+                h = new("Highlight", {
+                    Adornee = p.Character, FillTransparency = 0.65, OutlineTransparency = 0.1, DepthMode = Enum.HighlightDepthMode.AlwaysOnTop,
+                }, tags)
+                Esp.glow[p] = h
+            end
+            local picked = p.UserId == People.selected
+            h.FillColor = picked and Theme.glow() or Theme.accent()
+            h.OutlineColor = picked and Theme.glow() or C.text
+        end
+    end
+end
+function Esp.draw()
+    if not on("espLines") then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local vp, seen = cam.ViewportSize, {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        local root = p ~= lp and bodyOf(p)
+        if root then
+            local at = cam:WorldToViewportPoint(root.Position)
+            local line = Esp.lines[p]
+            if not line then
+                line = frame({AnchorPoint = Vector2.new(0.5, 0.5), ZIndex = 0, BackgroundTransparency = 0.25}, gui)
+                Esp.lines[p] = line
+            end
+            seen[p] = true
+            line.Visible = at.Z > 0
+            local dx, dy = at.X - vp.X / 2, at.Y - vp.Y
+            line.BackgroundColor3 = Theme.glow()
+            line.Size = UDim2.fromOffset(math.sqrt(dx * dx + dy * dy), 1)
+            line.Position = UDim2.fromOffset(vp.X / 2 + dx / 2, vp.Y + dy / 2)
+            line.Rotation = math.deg(math.atan2(dy, dx))
+        end
+    end
+    for p, line in pairs(Esp.lines) do
+        if not seen[p] then
+            line:Destroy()
+            Esp.lines[p] = nil
+        end
+    end
+end
+
+
+------------------------------------------------
+-- PAGE: TOOLS (radar, free camera, tap teleport)
+------------------------------------------------
+local tools = UI.page("tools", "🔭 أدوات")
+UI.section(tools, "الرادار")
+local radar = outline(round(frame({
+    Size = UDim2.fromOffset(120, 120), Position = UDim2.new(1, -210, 0, 14), BackgroundColor3 = C.side,
+    BackgroundTransparency = 0.2, Visible = false, Active = true,
+}, gui), 60))
+round(frame({Size = UDim2.fromOffset(6, 6), Position = UDim2.new(0.5, -3, 0.5, -3), BackgroundColor3 = C.text}, radar), 3)
+UI.draggable(radar, radar)
+UI.toggle(tools, {id = "radar", keep = true, name = "رادار", desc = "اللاعبين حولك، وتقدر تسحبه بإصبعك",
+    change = function(v) radar.Visible = v end})
+UI.slider(tools, {id = "radarRange", name = "مدى الرادار", min = 50, max = 800, default = 200, change = function(v) S.radarRange = v end})
+local dots = {}
+-- the camera direction is always up on the radar
+function Tools.radar()
+    if not on("radar") then return end
+    local mine, cam = body(), workspace.CurrentCamera
+    if not mine or not cam then return end
+    local right = cam.CFrame.RightVector
+    local ahead = Vector3.yAxis:Cross(right)
+    local used = 0
+    for _, p in ipairs(Players:GetPlayers()) do
+        local other = p ~= lp and bodyOf(p)
+        if other then
+            local rel = other.Position - mine.Position
+            local x, y = rel:Dot(right) / S.radarRange * 54, -rel:Dot(ahead) / S.radarRange * 54
+            local far = math.sqrt(x * x + y * y)
+            if far > 54 then x, y = x / far * 54, y / far * 54 end
+            used = used + 1
+            local dot = dots[used]
+            if not dot then
+                dot = round(frame({Size = UDim2.fromOffset(6, 6)}, radar), 3)
+                dots[used] = dot
+            end
+            dot.Visible = true
+            dot.BackgroundColor3 = p.UserId == People.selected and Theme.accent() or Theme.glow()
+            dot.Position = UDim2.new(0.5, x - 3, 0.5, y - 3)
+        end
+    end
+    for i = used + 1, #dots do dots[i].Visible = false end
+end
+
+UI.section(tools, "قفل الكاميرا")
+UI.toggle(tools, {id = "camLock", name = "قفل على لاعب", desc = "الكاميرا تثبت على اللي اخترته، أو الأقرب لك",
+    change = function(v)
+        Tools.locked = nil
+        if not v then return end
+        for _, id in ipairs({"freecam", "watch"}) do if on(id) then Controls[id].set(false, true) end end
+        local p = People.target()
+        if not bodyOf(p) then
+            local mine, best = body(), math.huge
+            p = nil
+            for _, q in ipairs(Players:GetPlayers()) do
+                local other = q ~= lp and bodyOf(q)
+                local d = mine and other and (other.Position - mine.Position).Magnitude or math.huge
+                if d < best then p, best = q, d end
+            end
+        end
+        if not p then notify("ما فيه لاعب أقفل عليه") return false end
+        Tools.locked = p
+        notify("قفلت على " .. p.Name)
+    end})
+UI.toggle(tools, {id = "shiftLock", keep = true, name = "Shift Lock", desc = "شخصيتك تلف مع الكاميرا",
+    change = function(v)
+        local _, hum = body()
+        if hum then hum.AutoRotate = not v end
+    end})
+-- runs after Roblox moved the camera, otherwise the default camera would win
+RunService:BindToRenderStep("VC9_CamLock", Enum.RenderPriority.Camera.Value + 1, function()
+    if not on("camLock") or on("freecam") then return end
+    local p = Tools.locked
+    if not p or not p.Parent then
+        Controls.camLock.set(false, true)
+        notify("اللاعب طلع، فكيت القفل")
+        return
+    end
+    local cam, char = workspace.CurrentCamera, p.Character
+    local aim = char and (char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart"))
+    if cam and aim and (aim.Position - cam.CFrame.Position).Magnitude > 1 then
+        cam.CFrame = CFrame.lookAt(cam.CFrame.Position, aim.Position)
+    end
+end)
+function Tools.shiftLock(root, hum)
+    if not on("shiftLock") or Fly.rig or hum.SeatPart or on("freecam") then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    if hum.AutoRotate then hum.AutoRotate = false end
+    root.CFrame = CFrame.lookAt(root.Position, root.Position + Vector3.yAxis:Cross(cam.CFrame.RightVector))
+end
+
+UI.section(tools, "الكاميرا الحرة")
+UI.toggle(tools, {id = "freecam", name = "كاميرا حرة", desc = "العصا تحركها، واسحب الشاشة تلف",
+    change = function(v)
+        local cam = workspace.CurrentCamera
+        local root = body()
+        if v then
+            if not root or not cam or Hide.active then notify("ما تقدر الحين") return false end
+            Travel.cancel()
+            for _, id in ipairs({"fly", "watch", "follow", "camLock"}) do if on(id) then Controls[id].set(false, true) end end
+            local look = cam.CFrame.LookVector
+            Tools.at = cam.CFrame.Position
+            Tools.yaw, Tools.pitch = math.atan2(-look.X, -look.Z), math.asin(math.clamp(look.Y, -0.98, 0.98))
+            Tools.held, Tools.oldType = root, cam.CameraType
+            root.Anchored = true
+            cam.CameraType = Enum.CameraType.Scriptable
+        else
+            if Tools.held and Tools.held.Parent then Tools.held.Anchored = false end
+            Tools.held = nil
+            if cam then cam.CameraType = Tools.oldType or Enum.CameraType.Custom end
+        end
+    end})
+UI.slider(tools, {id = "camSpeed", name = "سرعة الكاميرا", min = 10, max = 300, default = 60, change = function(v) S.camSpeed = v end})
+track(UserInputService.InputChanged:Connect(function(i, processed)
+    if processed or not on("freecam") then return end
+    local touch = i.UserInputType == Enum.UserInputType.Touch
+    local mouse = i.UserInputType == Enum.UserInputType.MouseMovement
+        and UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
+    if not touch and not mouse then return end
+    Tools.yaw = Tools.yaw - i.Delta.X * 0.006
+    Tools.pitch = math.clamp(Tools.pitch - i.Delta.Y * 0.006, -1.4, 1.4)
+end))
+function Tools.camera(dt)
+    if not on("freecam") then return end
+    local cam = workspace.CurrentCamera
+    local _, hum = body()
+    if not cam then return end
+    local turn = CFrame.Angles(0, Tools.yaw, 0) * CFrame.Angles(Tools.pitch, 0, 0)
+    if hum then
+        local flat = Vector3.yAxis:Cross(turn.RightVector)
+        local m = hum.MoveDirection
+        Tools.at = Tools.at + (turn.LookVector * m:Dot(flat) + turn.RightVector * m:Dot(turn.RightVector)) * S.camSpeed * dt
+    end
+    cam.CFrame = CFrame.new(Tools.at) * turn
+end
+
+UI.section(tools, "انتقال")
+UI.toggle(tools, {id = "tapWarp", name = "انتقال باللمس", desc = "اضغط أي مكان بالماب وتروح له"})
+local function tapTo(at, processed)
+    if processed or not on("tapWarp") or on("freecam") or Hide.active or not lp.Character then return end
+    local cam = workspace.CurrentCamera
+    if not cam then return end
+    local ray = cam:ScreenPointToRay(at.X, at.Y)
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {lp.Character}
+    local hit = workspace:Raycast(ray.Origin, ray.Direction * 3000, params)
+    local root = body()
+    local from = root and root.CFrame
+    if hit and warp(CFrame.new(hit.Position + Vector3.new(0, 4, 0))) then Tools.before = from else notify("ما فيه أرض هناك") end
+end
+track(UserInputService.TouchTapInWorld:Connect(tapTo))
+track(UserInputService.InputBegan:Connect(function(i, processed)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 then tapTo(i.Position, processed) end
+end))
+UI.buttons(tools, {{"رجعني قبل الانتقال", function()
+    if Hide.active or not Tools.before then notify("ما فيه مكان سابق") return end
+    warp(Tools.before)
+end}})
+
+function UI.switchTheme()
+    Theme.set(Theme.index == 1 and 4 or 1)
+    People.filter()
+    Fly.paint()
+end
+
+------------------------------------------------
+-- PAGE: COMMANDS (maps with an admin system)
+------------------------------------------------
+local cmdPage = UI.page("cmd", "💻 أوامر")
+local Cmd = {rows = {}}
+if type(Store.data.prefix) ~= "string" or Store.data.prefix == "" then Store.data.prefix = ";" end
+function Cmd.remote()
+    local node = game:GetService("ReplicatedStorage")
+    for _, name in ipairs({"HDAdminHDClient", "Signals", "RequestCommandSilent"}) do
+        node = node and node:FindFirstChild(name)
+    end
+    return node
+end
+-- for admin systems without a known remote: say the command in chat, as a player would
+function Cmd.chat(text)
+    local service = game:GetService("TextChatService")
+    if service.ChatVersion == Enum.ChatVersion.TextChatService then
+        local channels = service:FindFirstChild("TextChannels")
+        local general = channels and channels:FindFirstChild("RBXGeneral")
+        if not general then return false end
+        general:SendAsync(text)
+        return true
+    end
+    local events = game:GetService("ReplicatedStorage"):FindFirstChild("DefaultChatSystemChatEvents")
+    local say = events and events:FindFirstChild("SayMessageRequest")
+    if not say then return false end
+    say:FireServer(text, "All")
+    return true
+end
+function Cmd.send(raw)
+    local text = string.match(raw or "", "^%s*(.-)%s*$")
+    if text == "" then notify("اكتب الأمر أول") return end
+    -- a command that already starts with a symbol keeps its own prefix
+    if not string.match(text, "^%p") then text = Store.data.prefix .. text end
+    local h = Store.data.commands
+    local at = table.find(h, text)
+    if at then table.remove(h, at) end
+    table.insert(h, 1, text)
+    while #h > 10 do table.remove(h) end
+    Store.dirty = true
+    Cmd.draw()
+    task.spawn(function()
+        local remote = Cmd.remote()
+        local sent = false
+        local ok, err = pcall(function()
+            if remote and remote:IsA("RemoteFunction") then
+                remote:InvokeServer(text)
+                sent = true
+            elseif remote and remote:IsA("RemoteEvent") then
+                remote:FireServer(text)
+                sent = true
+            else
+                sent = Cmd.chat(text)
+            end
+        end)
+        if not ok then warn("[VC9] command: " .. tostring(err)) end
+        notify(ok and sent and "أرسلت: " .. text or "ما قدرت أرسل الأمر بهذا الماب")
+    end)
+end
+
+-- floating bar at the bottom of the screen
+local cmdBar = outline(round(frame({
+    Size = UDim2.fromOffset(330, 40), Position = UDim2.new(0.5, 0, 1, -34), AnchorPoint = Vector2.new(0.5, 0.5),
+    BackgroundColor3 = C.side, BackgroundTransparency = 0.1, Visible = false, Active = true,
+}, gui), 14))
+local cmdGrip = round(press({Size = UDim2.fromOffset(28, 30), Position = UDim2.new(1, -33, 0, 5)}, cmdBar), 9)
+stroke(cmdGrip, 0, -4, 13, 0)
+stroke(cmdGrip, 0, 4, 13, 0)
+UI.draggable(cmdGrip, cmdBar)
+local cmdBox = round(new("TextBox", {
+    Size = UDim2.new(1, -106, 0, 30), Position = UDim2.fromOffset(67, 5), BackgroundColor3 = C.card, BorderSizePixel = 0, Text = "",
+    PlaceholderText = "speed me 50", PlaceholderColor3 = C.dim, TextColor3 = C.text, TextSize = 13,
+    Font = Enum.Font.GothamMedium, ClearTextOnFocus = false,
+}, cmdBar), 9)
+local cmdGo = round(press({Size = UDim2.fromOffset(56, 30), Position = UDim2.fromOffset(5, 5), Text = "نفّذ", TextSize = 12}, cmdBar), 9)
+Theme.watch(function() cmdGo.BackgroundColor3 = Theme.accent() end)
+local function runBar()
+    Cmd.send(cmdBox.Text)
+    cmdBox.Text = ""
+end
+cmdGo.Activated:Connect(runBar)
+cmdBox.FocusLost:Connect(function(enter) if enter then runBar() end end)
+
+UI.section(cmdPage, Cmd.remote() and "لقيت HD Admin بهذا الماب، الأوامر تروح له بصمت" or "ما لقيت HD Admin، الأوامر تنرسل بالشات ويشوفها الكل")
+UI.toggle(cmdPage, {id = "cmdbar", keep = true, name = "Cmdbar", desc = "شريط أوامر على الشاشة، تسحبه من طرفه",
+    change = function(v) cmdBar.Visible = v end})
+do
+    local prefixes = {}
+    for i, p in ipairs({";", ":", "/", "!"}) do
+        prefixes[i] = {p, function()
+            Store.data.prefix, Store.dirty = p, true
+            Cmd.paint()
+        end}
+    end
+    UI.section(cmdPage, "بداية الأمر (حسب نظام الماب)")
+    local chips = UI.buttons(cmdPage, prefixes)
+    function Cmd.paint()
+        for _, b in ipairs(chips) do b.BackgroundColor3 = b.Text == Store.data.prefix and Theme.accent() or C.raised end
+    end
+    Theme.watch(Cmd.paint)
+end
+local function quick(text) return function() Cmd.send(text) end end
+UI.section(cmdPage, "أوامر سريعة (تحتاج رتبة بالماب)")
+UI.buttons(cmdPage, {{"re", quick("re me")}, {"R6", quick("R6 me")}, {"R15", quick("R15 me")}, {"Ghost", quick("Ghost me")}})
+UI.buttons(cmdPage, {{"Fat", quick("Fat me")}, {"Thin", quick("Thin me")}, {"ff", quick("ff me")}, {"cmds", quick("cmds")}})
+UI.section(cmdPage, "آخر أوامرك (اضغط تعيده)")
+function Cmd.draw()
+    for _, b in ipairs(Cmd.rows) do b:Destroy() end
+    Cmd.rows = {}
+    for i, text in ipairs(Store.data.commands) do
+        local b = outline(round(press({Size = UDim2.new(1, 0, 0, 34), BackgroundColor3 = C.card, Text = text}, cmdPage), 11))
+        b.Activated:Connect(function() Cmd.send(text) end)
+        Cmd.rows[i] = b
+    end
+end
+Cmd.draw()
+
+------------------------------------------------
+-- PAGE: SCRIPTS (well-known scripts + ScriptBlox search)
+------------------------------------------------
+local hub = UI.page("hub", "📜 سكربتات")
+local Hub = {rows = {}, page = 1, pages = 1, query = "", ticket = 0}
+-- name is shown to the user; fetch() returns the source text
+function Hub.run(name, fetch)
+    notify("جاري التشغيل: " .. name)
+    task.spawn(function()
+        local ok, err = pcall(function()
+            local source = fetch()
+            if type(source) ~= "string" or source == "" then error("السكربت فاضي", 0) end
+            if string.find(source, "^%s*<") or string.find(source, "^%s*404") then error("الرابط ميت أو محذوف", 0) end
+            local fn, problem = loadstring(source)
+            if not fn then error(problem or "الكود خربان", 0) end
+            fn()
+        end)
+        if not ok then
+            warn("[VC9] " .. name .. ": " .. tostring(err))
+            notify("ما اشتغل " .. name .. ": " .. string.sub(tostring(err), 1, 60))
+        end
+    end)
+end
+
+UI.section(hub, "بحث في ScriptBlox")
+do
+    local row = frame({Size = UDim2.new(1, 0, 0, 38), BackgroundTransparency = 1}, hub)
+    local input = outline(round(new("TextBox", {
+        Size = UDim2.new(1, -98, 1, 0), Position = UDim2.fromOffset(96, 0), BackgroundColor3 = C.card, BorderSizePixel = 0, Text = "",
+        PlaceholderText = "اسم الماب أو السكربت، والإنجليزي أفضل", PlaceholderColor3 = C.dim, TextColor3 = C.text, TextSize = 13,
+        Font = Enum.Font.GothamMedium, ClearTextOnFocus = false,
+    }, row), 12))
+    local go = round(press({Size = UDim2.fromOffset(88, 38), Text = "🔍 ابحث"}, row), 12)
+    Theme.watch(function() go.BackgroundColor3 = Theme.accent() end)
+    local function submit()
+        local q = string.match(input.Text, "^%s*(.-)%s*$")
+        if q == "" then notify("اكتب اسم الماب أو السكربت") return end
+        Hub.search(q, 1)
+    end
+    go.Activated:Connect(submit)
+    input.FocusLost:Connect(function(enter) if enter then submit() end end)
+end
+UI.toggle(hub, {id = "noKey", keep = true, name = "بدون مفتاح", desc = "يخفي السكربتات اللي تطلب Key",
+    change = function() if Hub.query ~= "" then Hub.search(Hub.query, 1) end end})
+UI.toggle(hub, {id = "onlyVerified", keep = true, name = "الموثقة بس", desc = "اللي عليها علامة التوثيق من الموقع",
+    change = function() if Hub.query ~= "" then Hub.search(Hub.query, 1) end end})
+local hubState = UI.section(hub, "النتائج تطلع هنا")
+local hubBox = frame({Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1}, hub)
+new("UIListLayout", {Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder}, hubBox)
+layoutOrder[hubBox] = 0
+
+function Hub.clear()
+    for _, r in ipairs(Hub.rows) do r:Destroy() end
+    Hub.rows = {}
+end
+function Hub.card(item)
+    local title = tostring(item.title or "بدون اسم")
+    local row = outline(round(frame({Size = UDim2.new(1, -2, 0, 50)}, hubBox), 12))
+    label({Size = UDim2.new(1, -172, 0, 20), Position = UDim2.fromOffset(160, 6), Text = title, Font = Enum.Font.GothamBold}, row)
+    local info = {type(item.game) == "table" and tostring(item.game.name or "") or ""}
+    if tonumber(item.views) then info[#info + 1] = math.floor(item.views) .. " مشاهدة" end
+    if item.verified == true then info[#info + 1] = "✅ موثق" end
+    if item.key == true then info[#info + 1] = "🔑 يطلب مفتاح" end
+    label({
+        Size = UDim2.new(1, -172, 0, 16), Position = UDim2.fromOffset(160, 27), Text = table.concat(info, "   "), TextSize = 11, TextColor3 = C.dim,
+    }, row)
+    local go = round(press({Size = UDim2.fromOffset(76, 32), Position = UDim2.fromOffset(10, 9), Text = "شغّل", TextSize = 12}, row), 10)
+    local copy = round(press({Size = UDim2.fromOffset(56, 32), Position = UDim2.fromOffset(92, 9), Text = "انسخ", TextSize = 12}, row), 10)
+    local armed = item.verified == true -- anyone can upload, so unverified ones ask once more
+    go.Activated:Connect(function()
+        if armed then
+            armed = item.verified == true
+            go.Text, go.BackgroundColor3 = "شغّل", C.raised
+            Hub.run(title, function() return item.script end)
+            return
+        end
+        armed = true
+        go.Text, go.BackgroundColor3 = "أكيد؟", Theme.accent()
+        task.delay(3, function()
+            if armed and item.verified ~= true and go.Parent then
+                armed = false
+                go.Text, go.BackgroundColor3 = "شغّل", C.raised
+            end
+        end)
+    end)
+    copy.Activated:Connect(function()
+        local ok = pcall(function() (setclipboard or toclipboard)(item.script) end)
+        notify(ok and "نسخت السكربت" or "الـ executor ما يدعم النسخ")
+    end)
+    Hub.rows[#Hub.rows + 1] = row
+end
+function Hub.search(q, page)
+    Hub.query = q
+    Hub.ticket = Hub.ticket + 1 -- an older, slower answer must not replace a newer one
+    local ticket = Hub.ticket
+    hubState.Text = "أدور على " .. q .. "..."
+    task.spawn(function()
+        local url = "https://scriptblox.com/api/script/search?q=" .. HttpService:UrlEncode(q)
+            .. "&mode=free&patched=0&max=10&sortBy=views&order=desc&page=" .. page
+        if on("noKey") then url = url .. "&key=0" end
+        if on("onlyVerified") then url = url .. "&verified=1" end
+        local ok, res = pcall(function() return HttpService:JSONDecode(game:HttpGet(url)) end)
+        if not alive or ticket ~= Hub.ticket then return end
+        Hub.clear()
+        local result = ok and type(res) == "table" and res.result
+        if type(result) ~= "table" or type(result.scripts) ~= "table" then
+            hubState.Text = ok and type(res) == "table" and res.message and "الموقع يقول: " .. tostring(res.message) or "الموقع ما رد، جرب بعد شوي"
+            return
+        end
+        Hub.page, Hub.pages = page, tonumber(result.totalPages) or 1
+        for _, item in ipairs(result.scripts) do
+            if type(item) == "table" and type(item.script) == "string" and item.script ~= "" then Hub.card(item) end
+        end
+        hubState.Text = #Hub.rows == 0 and "ما لقيت شي، جرب كلمة ثانية" or "صفحة " .. Hub.page .. " من " .. Hub.pages
+    end)
+end
+UI.buttons(hub, {
+    {"الصفحة اللي قبل", function() if Hub.query ~= "" and Hub.page > 1 then Hub.search(Hub.query, Hub.page - 1) else notify("ما فيه صفحة قبلها") end end},
+    {"الصفحة اللي بعد", function() if Hub.query ~= "" and Hub.page < Hub.pages then Hub.search(Hub.query, Hub.page + 1) else notify("ما فيه صفحة بعدها") end end},
+})
+
+UI.section(hub, "سكربتات عالمية مشهورة (نقرة وتشتغل)")
+do
+    local GH = "https://raw.githubusercontent.com/"
+    local famous = {
+        {"Infinite Yield", "أشهر سكربت أوامر، يشتغل بأغلب المابات", "EdgeIY/infiniteyield/master/source"},
+        {"Nameless Admin", "أوامر كثيرة وواجهة تناسب الجوال", "ltseverydayyou/Nameless-Admin/main/Source.lua"},
+        {"Dex Explorer", "تشوف كل ملفات الماب من داخل", "infyiff/backup/main/dex.lua"},
+        {"Jko Dex", "نسخة Dex معدلة وفيها إضافات", "Jko-Scripts/JkoDex/main/Source.luau"},
+        {"Orca", "هب شكله مرتب، سرعة وطيران ولاعبين", "richie0866/orca/master/public/latest.lua"},
+        {"Homelander", "من سكربت Vr8، ما جربته", "giobolqv1/homelander-by-GioBolqv1-/refs/heads/main/homelander.lua"},
+        {"Fates Admin", "سكربت أوامر خفيف", "fatesc/fates-admin/main/main.lua"},
+        {"Universal ESP", "كشف لاعبين بإعدادات كثيرة", "zzerexx/scripts/main/UniversalEspUI.lua"},
+        {"Exunys Wall Hack", "كشف وخطوط وعلامة تصويب", "Exunys/Wall-Hack/main/Resources/Scripts/Main.lua"},
+        {"Exunys Aimbot V2", "مساعد تصويب، نسخة قديمة", "Exunys/Aimbot-V2/main/Resources/Scripts/Main.lua"},
+        {"Coastss Universal", "تصويب وكشف لمابات الأسلحة", "coastss/universal/main/main.lua"},
+    }
+    for _, item in ipairs(famous) do
+        local name, desc, path = item[1], item[2], item[3]
+        local cell, at = UI.cell(hub)
+        local row = outline(round(press({Size = UDim2.new(0.5, -4, 1, 0), Position = at, BackgroundColor3 = C.card}, cell), 13))
+        label({Size = UDim2.new(1, -78, 0, 20), Position = UDim2.fromOffset(66, 10), Text = name, Font = Enum.Font.GothamBold}, row)
+        label({Size = UDim2.new(1, -78, 0, 16), Position = UDim2.fromOffset(66, 32), Text = desc, TextSize = 11, TextColor3 = C.dim}, row)
+        local tag = round(label({
+            Size = UDim2.fromOffset(46, 26), Position = UDim2.new(0, 11, 0.5, -13), Text = "شغّل", TextSize = 11,
+            TextXAlignment = Enum.TextXAlignment.Center, Font = Enum.Font.GothamBold,
+        }, row), 9)
+        tag.BackgroundTransparency = 0
+        Theme.watch(function() tag.BackgroundColor3 = Theme.accent() end)
+        UI.index[#UI.index + 1] = {find = name .. " " .. desc, title = name, page = hub, row = row}
+        local last = 0
+        row.Activated:Connect(function()
+            if os.clock() - last < 2 then return end -- a double tap must not load it twice
+            last = os.clock()
+            Hub.run(name, function() return game:HttpGet(GH .. path) end)
+        end)
+    end
+end
+
+------------------------------------------------
+-- PAGE: ANIMATION PACKS (played by my own Animator, so everyone sees them)
+------------------------------------------------
+local walks = UI.page("walks", "🚶 مشيات")
+local Walks = {part = "all", cards = {}, rows = {}, busy = false}
+-- id lists: idle1, idle2, walk, run, jump, fall, climb, swim, swimidle (Roblox Creator Hub)
+Walks.classic = {
+    {33, "Vampire", "مصاص دماء", {1083445855, 1083450166, 1083473930, 1083462077, 1083455352, 1083443587, 1083439238, 1083464683, 1083467779}},
+    {80, "Zombie", "زومبي", {616158929, 616160636, 616168032, 616163682, 616161997, 616157476, 616156119, 616165109, 616166655}},
+    {75, "Ninja", "نينجا", {656117400, 656118341, 656121766, 656118852, 656117878, 656115606, 656114359, 656119721, 656121397}},
+    {83, "Stylish", "ستايلش", {616136790, 616138447, 616146177, 616140816, 616139451, 616134815, 616133594, 616143378, 616144772}},
+    {81, "Superhero", "بطل خارق", {616111295, 616113536, 616122287, 616117076, 616115533, 616108001, 616104706, 616119360, 616120861}},
+    {63, "Mage", "ساحر", {707742142, 707855907, 707897309, 707861613, 707853694, 707829716, 707826056, 707876443, 707894699}},
+    {79, "Levitation", "طافي", {616006778, 616008087, 616013216, 616010382, 616008936, 616005863, 616003713, 616011509, 616012453}},
+    {82, "Robot", "روبوت", {616088211, 616089559, 616095330, 616091570, 616090535, 616087089, 616086039, 616092998, 616094091}},
+    {43, "Toy", "لعبة", {782841498, 782845736, 782843345, 782842708, 782847020, 782846423, 782843869, 782844582, 782845186}},
+    {39, "Bubbly", "مرحة", {910004836, 910009958, 910034870, 910025107, 910016857, 910001910, 909997997, 910028158, 910030921}},
+    {56, "Cartoony", "كرتون", {742637544, 742638445, 742640026, 742638842, 742637942, 742637151, 742636889, 742639220, 742639812}},
+    {32, "Werewolf", "مستذئب", {1083195517, 1083214717, 1083178339, 1083216690, 1083218792, 1083189019, 1083182000, 1083222527, 1083225406}},
+    {48, "Elder", "شايب", {845397899, 845400520, 845403856, 845386501, 845398858, 845396048, 845392038, 845401742, 845403127}},
+    {34, "Astronaut", "رائد فضاء", {891621366, 891633237, 891636393, 891636393, 891627522, 891617961, 891609353, 891639666, 891663592}},
+    {55, "Pirate", "قرصان", {750781874, 750782770, 750785693, 750783738, 750782230, 750780242, 750779899, 750784579, 750785176}},
+    {68, "Knight", "فارس", {657595757, 657568135, 657552124, 657564596, 658409194, 657600338, 658360781, 657560551, 657557095}},
+    {356, "Rthro", "رثرو", {2510197257, 2510196951, 2510202577, 2510198475, 2510197830, 2510195892, 2510192778, 2510199791, 2510201162}},
+}
+-- newer packs: their ids are read from Roblox when tapped, then remembered
+Walks.modern = {
+    {2623795, "adidas Community"}, {4294795, "adidas aura"}, {427999, "adidas Sports"}, {4725295, "Glow Motion"},
+    {1189398, "Wicked Popular"}, {4128695, "Wicked Dancing"}, {1601900, "Catwalk Glam"}, {331856, "Bold"},
+    {932296, "NFL"}, {455003, "No Boundaries"}, {667, "Oldschool"},
+}
+Walks.parts = {
+    {"all", "الكل", {"idle", "walk", "run", "jump", "fall", "climb", "swim", "swimidle"}},
+    {"walk", "مشي وركض", {"walk", "run"}},
+    {"idle", "وقوف", {"idle"}},
+    {"jump", "قفز وطيحة", {"jump", "fall"}},
+    {"climb", "تسلق وسباحة", {"climb", "swim", "swimidle"}},
+}
+local function fromList(l)
+    return {
+        idle = {l[1], l[2]}, walk = {l[3]}, run = {l[4]}, jump = {l[5]}, fall = {l[6]}, climb = {l[7]}, swim = {l[8]}, swimidle = {l[9]},
+    }
+end
+local ACTIONS = {idle = true, walk = true, run = true, jump = true, fall = true, climb = true, swim = true, swimidle = true}
+
+-- a catalog animation is a small model: a value named after the action, with Animation objects inside
+function Walks.collect(object, into)
+    for _, o in ipairs(object:GetDescendants()) do
+        local action = o:IsA("Animation") and o.Parent and string.lower(o.Parent.Name)
+        local id = action and ACTIONS[action] and tonumber(string.match(o.AnimationId, "%d+"))
+        if id then
+            into[action] = into[action] or {}
+            local at = action == "idle" and tonumber(string.match(o.Name, "(%d)$")) or #into[action] + 1
+            into[action][at] = id
+        end
+    end
+end
+function Walks.load(id)
+    local ok, list = pcall(function() return game:GetObjects("rbxassetid://" .. id) end)
+    if ok and type(list) == "table" and list[1] then return list[1] end
+    local ok2, one = pcall(function() return game:GetService("InsertService"):LoadLocalAsset("rbxassetid://" .. id) end)
+    return ok2 and one or nil
+end
+-- returns the ids of a pack, or nil and a reason; must run inside task.spawn
+function Walks.resolve(bundle)
+    local key = tostring(bundle)
+    if Store.data.packs[key] then return Store.data.packs[key] end
+    local ok, info = pcall(function() return game:GetService("AssetService"):GetBundleDetailsAsync(bundle) end)
+    if not ok or type(info) ~= "table" or type(info.Items) ~= "table" then return nil, "Roblox ما رد على طلب المشية" end
+    local ids = {}
+    for _, item in ipairs(info.Items) do
+        if item.Type == "Asset" then
+            local object = Walks.load(item.Id)
+            if object then
+                Walks.collect(object, ids)
+                pcall(function() object:Destroy() end)
+            end
+        end
+    end
+    if ids.idle and not ids.idle[1] then ids.idle[1] = ids.idle[2] end
+    if not ids.walk and not ids.run and not ids.idle then return nil, "الـ executor ما يقدر يقرأ المشيات الحديثة" end
+    Store.data.packs[key], Store.dirty = ids, true
+    return ids
+end
+
+function Walks.script()
+    local _, hum, char = body()
+    if not hum then return nil, "شخصيتك مو جاهزة" end
+    if hum.RigType ~= Enum.HumanoidRigType.R15 then return nil, "المشيات تحتاج R15، وشخصيتك R6 بهذا الماب" end
+    local animate = char:FindFirstChild("Animate")
+    if not animate or not animate:FindFirstChild("idle") then return nil, "هذا الماب له نظام حركة خاص" end
+    return animate, nil, hum
+end
+-- the script is stopped while ids change: otherwise old tracks keep playing for other players
+function Walks.write(change)
+    local animate, why, hum = Walks.script()
+    if not animate then return false, why end
+    if Walks.owner ~= animate then
+        Walks.owner, Walks.original = animate, {}
+        for _, o in ipairs(animate:GetDescendants()) do
+            if o:IsA("Animation") then Walks.original[o] = o.AnimationId end
+        end
+    end
+    animate.Disabled = true
+    local animator = hum:FindFirstChildOfClass("Animator")
+    for _, t in ipairs(animator and animator:GetPlayingAnimationTracks() or {}) do t:Stop(0) end
+    local ok, err = pcall(change, animate)
+    animate.Disabled = false
+    if hum.FloorMaterial ~= Enum.Material.Air and not hum.SeatPart and not Fly.rig then
+        hum:ChangeState(Enum.HumanoidStateType.Landed) -- makes the new idle start right away
+    end
+    if not ok then return false, tostring(err) end
+    return true
+end
+function Walks.apply(set)
+    return Walks.write(function(animate)
+        for action, ids in pairs(set) do
+            local folder = ACTIONS[action] and animate:FindFirstChild(action)
+            local n = 0
+            for _, o in ipairs(folder and folder:GetChildren() or {}) do
+                if o:IsA("Animation") then
+                    n = n + 1
+                    local at = action == "idle" and tonumber(string.match(o.Name, "(%d)$")) or n
+                    local id = ids[at] or ids[1]
+                    if id then o.AnimationId = "rbxassetid://" .. string.format("%d", id) end
+                end
+            end
+        end
+    end)
+end
+function Walks.restore()
+    if not Walks.owner or not Walks.owner.Parent then return end
+    Walks.write(function()
+        for o, id in pairs(Walks.original) do if o.Parent then o.AnimationId = id end end
+    end)
+end
+function Walks.pick(bundle, name, ids)
+    if Walks.busy then notify("لسه أحمّل المشية اللي قبل") return end
+    Walks.busy = true
+    task.spawn(function()
+        local done, err = pcall(function()
+            local why
+            if not ids then
+                notify("أجيب " .. name .. " من Roblox...")
+                ids, why = Walks.resolve(bundle)
+            end
+            if not alive then return end
+            if not ids then notify(why) return end
+            local set = {}
+            for _, p in ipairs(Walks.parts) do
+                if p[1] == Walks.part then
+                    for _, action in ipairs(p[3]) do set[action] = ids[action] end
+                end
+            end
+            local ok, reason = Walks.apply(set)
+            if not ok then notify(reason) return end
+            for action, list in pairs(set) do Store.data.walkSet[action] = list end
+            Store.data.walkPack, Store.dirty = bundle, true
+            Walks.paint()
+            notify("لبست مشية " .. name)
+        end)
+        Walks.busy = false
+        if not done then
+            warn("[VC9] walks: " .. tostring(err))
+            notify("ما ضبطت المشية " .. name)
+        end
+    end)
+end
+
+UI.section(walks, "اضغط الصورة وتلبسها، والكل يشوفها (R15 بس)")
+do
+    local list = {}
+    for i, p in ipairs(Walks.parts) do list[i] = {p[2], function() Walks.part = p[1] Walks.paint() end} end
+    Walks.chips = UI.buttons(walks, list)
+end
+UI.buttons(walks, {{"رجّع مشيتي الأصلية", function()
+    Walks.restore()
+    Store.data.walkSet, Store.data.walkPack, Store.dirty = {}, 0, true
+    Walks.paint()
+    notify("رجعت مشيتك")
+end}})
+UI.toggle(walks, {id = "walkKeep", keep = true, name = "ثبّت المشية", desc = "ترجع لحالها بعد الموت وتغيير السيرفر"})
+
+function Walks.paint()
+    for i, b in ipairs(Walks.chips) do
+        b.BackgroundColor3 = Walks.parts[i][1] == Walks.part and Theme.accent() or C.raised
+    end
+    for _, c in ipairs(Walks.cards) do
+        c.card.BackgroundColor3 = c.bundle == Store.data.walkPack and Theme.accent() or C.card
+    end
+end
+function Walks.grid(parent, packs, keepRows)
+    for first = 1, #packs, 4 do
+        local row = frame({Size = UDim2.new(1, 0, 0, 112), BackgroundTransparency = 1}, parent)
+        if keepRows then keepRows[#keepRows + 1] = row end
+        for i = first, math.min(first + 3, #packs) do
+            local bundle, name, arabic, list = packs[i][1], packs[i][2], packs[i][3], packs[i][4]
+            local column = i - first
+            local card = outline(round(press({
+                Size = UDim2.new(0.25, -6, 1, 0), Position = UDim2.new((3 - column) / 4, 3, 0, 0), BackgroundColor3 = C.card,
+            }, row), 13))
+            round(new("ImageLabel", {
+                Size = UDim2.fromOffset(68, 68), Position = UDim2.new(0.5, -34, 0, 6), BackgroundColor3 = C.side, BorderSizePixel = 0,
+                Image = "rbxthumb://type=BundleThumbnail&id=" .. string.format("%d", bundle) .. "&w=150&h=150",
+            }, card), 12)
+            label({
+                Size = UDim2.new(1, -8, 0, 16), Position = UDim2.fromOffset(4, arabic and 76 or 84), Text = name, TextSize = 12,
+                Font = Enum.Font.GothamBold, TextXAlignment = Enum.TextXAlignment.Center,
+            }, card)
+            if arabic then
+                label({
+                    Size = UDim2.new(1, -8, 0, 14), Position = UDim2.fromOffset(4, 92), Text = arabic, TextSize = 11,
+                    TextXAlignment = Enum.TextXAlignment.Center,
+                }, card)
+            end
+            Walks.cards[#Walks.cards + 1] = {card = card, bundle = bundle}
+            if not keepRows then
+                UI.index[#UI.index + 1] = {find = name .. " " .. (arabic or "") .. " مشية انيميشن", title = name, page = walks, row = card}
+            end
+            card.Activated:Connect(function() Walks.pick(bundle, name, list and fromList(list)) end)
+        end
+    end
+end
+UI.section(walks, "مشيات حديثة")
+Walks.grid(walks, Walks.modern)
+UI.section(walks, "مشيات Roblox الكلاسيكية")
+Walks.grid(walks, Walks.classic)
+
+-- the whole Roblox catalog
+UI.section(walks, "دوّر بكتالوج Roblox كله")
+do
+    local row = frame({Size = UDim2.new(1, 0, 0, 38), BackgroundTransparency = 1}, walks)
+    local input = outline(round(new("TextBox", {
+        Size = UDim2.new(1, -98, 1, 0), Position = UDim2.fromOffset(96, 0), BackgroundColor3 = C.card, BorderSizePixel = 0, Text = "",
+        PlaceholderText = "اسم المشية بالإنجليزي، أو خله فاضي", PlaceholderColor3 = C.dim, TextColor3 = C.text, TextSize = 13,
+        Font = Enum.Font.GothamMedium, ClearTextOnFocus = false,
+    }, row), 12))
+    local go = round(press({Size = UDim2.fromOffset(88, 38), Text = "🔍 ابحث"}, row), 12)
+    Theme.watch(function() go.BackgroundColor3 = Theme.accent() end)
+    local state = UI.section(walks, "")
+    local box = frame({Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1}, walks)
+    new("UIListLayout", {Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder}, box)
+    layoutOrder[box] = 0
+    local pages, ticket = nil, 0
+    local function show(first)
+        ticket = ticket + 1
+        local mine, text = ticket, string.match(input.Text, "^%s*(.-)%s*$")
+        state.Text = "أدور..."
+        task.spawn(function()
+            local ok, items = pcall(function()
+                if first or not pages then
+                    local service = game:GetService("AvatarEditorService")
+                    local params = CatalogSearchParams.new()
+                    params.SearchKeyword = text
+                    params.BundleTypes = {Enum.BundleType.Animations}
+                    local worked, result = pcall(function() return service:SearchCatalogAsync(params) end)
+                    pages = worked and result or service:SearchCatalog(params)
+                elseif not pages.IsFinished then
+                    pages:AdvanceToNextPageAsync()
+                else
+                    return {}
+                end
+                return pages:GetCurrentPage()
+            end)
+            if not alive or mine ~= ticket then return end
+            if not ok then state.Text = "الكتالوج ما رد، جرب بعد شوي" return end
+            if first then
+                for _, r in ipairs(Walks.rows) do r:Destroy() end
+                Walks.rows = {}
+                for i = #Walks.cards, 1, -1 do if not Walks.cards[i].card.Parent then table.remove(Walks.cards, i) end end
+            end
+            local packs = {}
+            for _, item in ipairs(items) do
+                if tonumber(item.Id) then packs[#packs + 1] = {item.Id, tostring(item.Name or "؟")} end
+            end
+            Walks.grid(box, packs, Walks.rows)
+            Walks.paint()
+            state.Text = #packs == 0 and "ما فيه نتائج أكثر" or "نتائج الكتالوج (بعض مشيات المصممين ما تبان لغيرك)"
+        end)
+    end
+    go.Activated:Connect(function() show(true) end)
+    input.FocusLost:Connect(function(enter) if enter then show(true) end end)
+    UI.buttons(walks, {{"جيب أكثر", function() if pages then show(false) else notify("ابحث أول") end end}})
+end
+Theme.watch(Walks.paint)
+function Walks.again(char)
+    if not on("walkKeep") or next(Store.data.walkSet) == nil then return end
+    local animate = char:WaitForChild("Animate", 6)
+    if not animate or not alive or lp.Character ~= char then return end
+    task.wait(0.4) -- the game fills in the avatar's own pack first
+    if alive and lp.Character == char then Walks.apply(Store.data.walkSet) end
+end
+
+------------------------------------------------
+-- PAGE: RECORDS
+------------------------------------------------
+local records = UI.page("record", "🏆 صملات")
+local started = os.time()
+-- look up any player seen this session and keep a live card for them
+local Track = {list = {}, cards = {}}
+UI.section(records, "ابحث عن لاعب وشوف صملته")
+do
+    local row = frame({Size = UDim2.new(1, 0, 0, 38), BackgroundTransparency = 1}, records)
+    local input = outline(round(new("TextBox", {
+        Size = UDim2.new(1, -98, 1, 0), Position = UDim2.fromOffset(96, 0), BackgroundColor3 = C.card, BorderSizePixel = 0, Text = "",
+        PlaceholderText = "اكتب اسم اللاعب أو أول حروفه", PlaceholderColor3 = C.dim, TextColor3 = C.text, TextSize = 13,
+        Font = Enum.Font.GothamMedium, ClearTextOnFocus = false,
+    }, row), 12))
+    local go = round(press({Size = UDim2.fromOffset(88, 38), Text = "🔍 ابحث"}, row), 12)
+    Theme.watch(function() go.BackgroundColor3 = Theme.accent() end)
+    local function submit()
+        local q = string.match(string.lower(input.Text), "^%s*@?(.-)%s*$")
+        if q == "" then notify("اكتب اسم اللاعب أول") return end
+        local uid = Track.find(q)
+        if not uid then notify("ما شفت لاعب بهذا الاسم بالسيرفر") return end
+        input.Text = ""
+        Track.add(uid)
+    end
+    go.Activated:Connect(submit)
+    input.FocusLost:Connect(function(enter) if enter then submit() end end)
+end
+local trackBox = frame({Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y, BackgroundTransparency = 1}, records)
+new("UIListLayout", {Padding = UDim.new(0, 7), SortOrder = Enum.SortOrder.LayoutOrder}, trackBox)
+
+-- exact name first, then names that start with the text, then names that contain it
+function Track.find(q)
+    local best, score = nil, 0
+    for uid, info in pairs(People.info) do
+        for _, name in ipairs({string.lower(info.name), string.lower(info.display)}) do
+            local at = string.find(name, q, 1, true)
+            local s = name == q and 6 or at == 1 and 4 or at and 2 or 0
+            if s > 0 and not info.left then s = s + 1 end
+            if s > score then best, score = uid, s end
+        end
+    end
+    return best
+end
+function Track.remove(uid)
+    if Track.cards[uid] then Track.cards[uid].card:Destroy() end
+    Track.cards[uid] = nil
+    local at = table.find(Track.list, uid)
+    if at then table.remove(Track.list, at) end
+end
+local CELLS = {"وقته الحين", "مجموع وقته", "دخل الساعة", "طلع الساعة", "كم مرة دخل", "كم مرة طلع"}
+function Track.add(uid)
+    Track.remove(uid)
+    if #Track.list >= 8 then Track.remove(Track.list[1]) end
+    local info = People.info[uid]
+    Track.list[#Track.list + 1] = uid
+    Track.order = (Track.order or 0) - 1 -- newest on top
+    local card = outline(round(frame({Size = UDim2.new(1, -2, 0, 108), LayoutOrder = Track.order}, trackBox), 14))
+    round(new("ImageLabel", {
+        Size = UDim2.fromOffset(58, 58), Position = UDim2.new(1, -68, 0, 8), BackgroundColor3 = C.side, BorderSizePixel = 0,
+        Image = "rbxthumb://type=AvatarHeadShot&id=" .. uid .. "&w=150&h=150",
+    }, card), 14)
+    label({Size = UDim2.fromOffset(104, 20), Position = UDim2.new(1, -178, 0, 12), Text = info.display, Font = Enum.Font.GothamBold}, card)
+    label({Size = UDim2.fromOffset(104, 16), Position = UDim2.new(1, -178, 0, 33), Text = "@" .. info.name, TextSize = 11, TextColor3 = C.dim}, card)
+    local status = label({Size = UDim2.fromOffset(120, 18), Position = UDim2.new(1, -130, 0, 76), Text = "", TextSize = 12}, card)
+    local close = round(press({Size = UDim2.fromOffset(28, 26), Position = UDim2.new(1, -178, 0, 72)}, card), 8)
+    drawX(close, 13)
+    close.Activated:Connect(function() Track.remove(uid) end)
+    local cells = {}
+    for i, name in ipairs(CELLS) do
+        local column, line = (i - 1) % 2, math.floor((i - 1) / 2)
+        local cell = frame({
+            Size = UDim2.new(0.5, -102, 0, 28), BackgroundColor3 = C.side,
+            Position = UDim2.new(column == 0 and 0.5 or 0, column == 0 and -90 or 8, 0, 8 + line * 32),
+        }, card)
+        round(cell, 8)
+        label({Size = UDim2.new(0.55, -8, 1, 0), Position = UDim2.fromScale(0.45, 0), Text = name, TextSize = 11, TextColor3 = C.dim}, cell)
+        cells[i] = label({
+            Size = UDim2.new(0.5, -8, 1, 0), Position = UDim2.fromOffset(8, 0), Text = "", TextSize = 12, Font = Enum.Font.GothamBold,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, cell)
+    end
+    Track.cards[uid] = {card = card, status = status, cells = cells}
+    Track.refresh()
+end
+function Track.refresh()
+    for uid, t in pairs(Track.cards) do
+        local info = People.info[uid]
+        local current = (info.left or os.time()) - info.seen
+        t.status.Text = info.left and "🔴 طلع" or "🟢 بالسيرفر"
+        t.cells[1].Text = info.left and "—" or clock(current)
+        t.cells[2].Text = clock(info.total + (info.left and 0 or current))
+        t.cells[3].Text = info.before and "قبل تشغيلك" or os.date("%H:%M:%S", info.seen)
+        t.cells[4].Text = info.lastLeft and os.date("%H:%M:%S", info.lastLeft) or "—"
+        t.cells[5].Text = tostring(info.joins)
+        t.cells[6].Text = tostring(info.leaves)
+    end
+end
+UI.section(records, "أدوات الصملة")
+UI.toggle(records, {id = "afk", keep = true, name = "Anti AFK", desc = "يمنع الطرد بسبب الخمول"})
+track(lp.Idled:Connect(function()
+    if not on("afk") then return end
+    local ok = pcall(function()
+        local vu = game:GetService("VirtualUser")
+        vu:CaptureController()
+        vu:ClickButton2(Vector2.new())
+    end)
+    if not ok then notify("Anti AFK ما اشتغل على هذا الـ executor") end
+end))
+UI.toggle(records, {id = "autoRejoin", keep = true, name = "رجوع تلقائي", desc = "إذا انقطع الاتصال يدخلك الماب من جديد"})
+local sleep = frame({Size = UDim2.fromScale(1, 1), BackgroundColor3 = rgb(0, 0, 0), Visible = false, Active = true, ZIndex = 50}, gui)
+local sleepText = label({
+    Size = UDim2.fromScale(1, 1), Text = "", TextSize = 20, ZIndex = 51, TextXAlignment = Enum.TextXAlignment.Center, TextColor3 = rgb(110, 116, 112),
+}, sleep)
+UI.toggle(records, {id = "sleep", name = "وضع النوم", desc = "شاشة سوداء توفر البطارية، ضغطتين وتطلع",
+    change = function(v)
+        sleep.Visible = v
+        pcall(function() RunService:Set3dRenderingEnabled(not v) end)
+        if v and not on("afk") then Controls.afk.set(true, true) end
+    end})
+Tools.tapped = 0
+UI.capture(sleep, function()
+    if os.clock() - Tools.tapped < 0.6 then Controls.sleep.set(false, true) end
+    Tools.tapped = os.clock()
+end)
+function Tools.sleepClock()
+    if on("sleep") then sleepText.Text = clock(os.time() - started) .. "\nاضغط مرتين للخروج" end
+end
+track(game:GetService("GuiService").ErrorMessageChanged:Connect(function()
+    if not on("autoRejoin") then return end
+    Store.save()
+    task.wait(4)
+    if alive and on("autoRejoin") then TeleportService:Teleport(game.PlaceId, lp) end
+end))
+UI.section(records, "صملتك")
+local recordFacts = UI.facts(records, {"هذي الجلسة", "أطول جلسة", "المجموع"})
+UI.section(records, "دخول وطلوع اللاعبين (هذي الجلسة)")
+local logBox = round(frame({Size = UDim2.new(1, 0, 0, 0), AutomaticSize = Enum.AutomaticSize.Y}, records), 10)
+new("UIListLayout", {SortOrder = Enum.SortOrder.LayoutOrder}, logBox)
+new("UIPadding", {
+    PaddingTop = UDim.new(0, 6), PaddingBottom = UDim.new(0, 6), PaddingLeft = UDim.new(0, 12), PaddingRight = UDim.new(0, 12),
+}, logBox)
+local logRows, logOrder = {}, 0
+local function logLine(text)
+    if #logRows >= 25 then table.remove(logRows, 1):Destroy() end
+    logOrder = logOrder - 1 -- newest first
+    logRows[#logRows + 1] = label({
+        Size = UDim2.new(1, 0, 0, 20), Text = text .. "   " .. os.date("%H:%M"), TextSize = 12, LayoutOrder = logOrder,
+    }, logBox)
+end
+logLine("بدأ السكربت")
+local carried = Store.data.total
+local function recordTick()
+    local session = os.time() - started
+    Store.data.total = carried + session
+    Store.data.best = math.max(Store.data.best, session)
+    recordFacts[1].Text = clock(session)
+    recordFacts[2].Text = clock(Store.data.best)
+    recordFacts[3].Text = clock(Store.data.total)
+end
+
+for _, p in ipairs(Players:GetPlayers()) do People.add(p, true) end
+track(Players.PlayerAdded:Connect(function(p)
+    People.add(p)
+    People.filter()
+    logLine("دخل " .. p.Name)
+end))
+track(Players.PlayerRemoving:Connect(function(p)
+    local info, row = People.info[p.UserId], People.rows[p.UserId]
+    if info then
+        info.left, info.lastLeft = os.time(), os.time()
+        info.leaves, info.total = info.leaves + 1, info.total + info.left - info.seen
+        logLine("طلع " .. p.Name .. " بعد " .. clock(info.left - info.seen))
+    end
+    if row then row.button:Destroy() end
+    People.rows[p.UserId] = nil
+    Hide.near[p] = nil
+    if p.UserId == People.selected then
+        if on("follow") then Controls.follow.set(false, true) end
+        if on("watch") then Controls.watch.set(false, true) end
+        notify(p.Name .. " طلع من السيرفر")
+    end
+end))
+
+------------------------------------------------
+-- PAGE: PLACES
+------------------------------------------------
+local places = UI.page("places", "📍 أماكني")
+local placeKey = tostring(game.PlaceId)
+if type(Store.data.places[placeKey]) ~= "table" then Store.data.places[placeKey] = {} end
+local spots = Store.data.places[placeKey]
+local spotRows = {}
+local drawSpots
+UI.buttons(places, {
+    {"احفظ مكاني الحين", function()
+        local root = body()
+        if not root then notify("شخصيتك مو جاهزة") return end
+        if Hide.active then notify("ارجع من الاختباء أول") return end
+        if #spots >= 12 then notify("وصلت الحد: 12 مكان") return end
+        local n = 0
+        for _, s in ipairs(spots) do n = math.max(n, s.n) end
+        local at = root.Position
+        spots[#spots + 1] = {n = n + 1, x = at.X, y = at.Y, z = at.Z}
+        Store.dirty = true
+        drawSpots()
+    end},
+})
+UI.section(places, "الانتقال التلقائي")
+UI.toggle(places, {id = "tour", name = "انتقال تلقائي", desc = "يلف على أماكنك لحاله، ويعيد من أول",
+    change = function(v)
+        Travel.tour = (Travel.tour or 0) + 1
+        if not v then Travel.cancel() return end
+        if #Travel.stops() == 0 then
+            notify(Store.data.tourAll and "احفظ مكان أول" or "حدد مكان من القائمة أول")
+            return false
+        end
+        Travel.runTour(Travel.tour)
+    end})
+UI.slider(places, {id = "tourWait", name = "الوقوف بكل مكان", min = 1, max = 120, default = 5, unit = " ث", change = function(v) S.tourWait = v end})
+do
+    local choice = UI.buttons(places, {
+        {"كل الأماكن", function() Store.data.tourAll, Store.dirty = true, true Travel.paintChoice() end},
+        {"المحددة بس", function() Store.data.tourAll, Store.dirty = false, true Travel.paintChoice() end},
+        {"وقف الانتقال", function()
+            if on("tour") then Controls.tour.set(false, true) end
+            Travel.cancel()
+            notify("وقفت الانتقال")
+        end, danger = true},
+    })
+    function Travel.paintChoice()
+        choice[1].BackgroundColor3 = Store.data.tourAll and Theme.accent() or C.raised
+        choice[2].BackgroundColor3 = Store.data.tourAll and C.raised or Theme.accent()
+    end
+    Theme.watch(Travel.paintChoice)
+end
+UI.section(places, "نظام الانتقال")
+do
+    local all = {}
+    for first = 1, #Travel.modes, 4 do
+        local list = {}
+        for i = first, math.min(first + 3, #Travel.modes) do
+            local m = Travel.modes[i]
+            list[#list + 1] = {m.name, function()
+                Store.data.travel, Store.dirty = m.id, true
+                Travel.paintModes()
+            end}
+        end
+        for i, b in ipairs(UI.buttons(places, list)) do all[first + i - 1] = b end
+    end
+    function Travel.paintModes()
+        local chosen = Travel.mode()
+        for i, b in ipairs(all) do b.BackgroundColor3 = Travel.modes[i] == chosen and Theme.accent() or C.raised end
+    end
+    Theme.watch(Travel.paintModes)
+end
+UI.slider(places, {id = "travelSpeed", name = "سرعة الانتقال", min = 20, max = 1000, default = 150, change = function(v) S.travelSpeed = v end})
+
+function Travel.stops()
+    local out = {}
+    for _, s in ipairs(spots) do
+        if Store.data.tourAll or s.picked then out[#out + 1] = s end
+    end
+    return out
+end
+function Travel.runTour(ticket)
+    local function current() return alive and Travel.tour == ticket and on("tour") end
+    task.spawn(function()
+        task.wait() -- the toggle finishes switching on first
+        local last, index = nil, 0
+        while current() do
+            local stops = Travel.stops()
+            if #stops == 0 then
+                Controls.tour.set(false, true)
+                notify("ما بقى أماكن، وقفت الانتقال التلقائي")
+                return
+            end
+            -- places can be added or deleted during the trip
+            index = (table.find(stops, last) or math.min(index - 1, #stops)) + 1
+            if index < 1 or index > #stops then index = 1 end
+            last = stops[index]
+            while current() and (not body() or Hide.active or on("freecam")) do task.wait(0.3) end
+            if not current() then return end
+            local root = body()
+            local to = Vector3.new(last.x, last.y + 0.5, last.z)
+            if root and (root.Position - to).Magnitude > 6 and Travel.go(to) then
+                local limit = os.clock() + 180
+                while current() and Travel.job do
+                    if os.clock() > limit then Travel.cancel() end
+                    task.wait(0.1)
+                end
+            end
+            local leave = os.clock() + S.tourWait
+            while current() and os.clock() < leave do task.wait(0.1) end
+        end
+    end)
+end
+UI.section(places, Store.available and "أماكنك (تنحفظ لهذا الماب)" or "أماكنك (لهذي الجلسة بس، الـ executor ما يدعم الحفظ)")
+function drawSpots()
+    for _, r in ipairs(spotRows) do r:Destroy() end
+    spotRows = {}
+    for i, s in ipairs(spots) do
+        local row = round(frame({Size = UDim2.new(1, 0, 0, 38)}, places), 10)
+        label({
+            Size = UDim2.new(1, -240, 1, 0), Position = UDim2.fromOffset(228, 0),
+            Text = string.format("مكان %d  (%d, %d, %d)", s.n, math.floor(s.x), math.floor(s.y), math.floor(s.z)), TextSize = 12,
+        }, row)
+        local go = round(press({Size = UDim2.fromOffset(70, 26), Position = UDim2.fromOffset(80, 6), Text = "روح", TextSize = 12}, row), 8)
+        local del = round(press({
+            Size = UDim2.fromOffset(64, 26), Position = UDim2.fromOffset(10, 6), Text = "احذف", TextSize = 12, BackgroundColor3 = C.danger,
+        }, row), 8)
+        go.Activated:Connect(function()
+            if Hide.active then notify("ارجع من الاختباء أول") return end
+            if on("tour") then Controls.tour.set(false, true) end
+            Travel.go(Vector3.new(s.x, s.y + 0.5, s.z))
+        end)
+        local pick = round(press({Size = UDim2.fromOffset(64, 26), Position = UDim2.fromOffset(156, 6), TextSize = 12}, row), 8)
+        local function paint()
+            pick.Text = s.picked and "محدد" or "حدد"
+            pick.BackgroundColor3 = s.picked and Theme.accent() or C.raised
+        end
+        paint()
+        pick.Activated:Connect(function()
+            s.picked, Store.dirty = not s.picked or nil, true
+            paint()
+        end)
+        del.Activated:Connect(function()
+            table.remove(spots, i)
+            Store.dirty = true
+            drawSpots()
+        end)
+        spotRows[#spotRows + 1] = row
+    end
+end
+Theme.watch(drawSpots)
+
+------------------------------------------------
+-- PAGE: PERFORMANCE + LOOK
+------------------------------------------------
+local tuning = UI.page("tune", "⚡ الأداء")
+local EFFECTS = {ParticleEmitter = true, Trail = true, Beam = true, Smoke = true, Fire = true, Sparkles = true}
+local Boost = {}
+Boost.rules = {
+    light = function(o, put)
+        if EFFECTS[o.ClassName] or o:IsA("PostEffect") then put(o, "Enabled", false) end
+    end,
+    strong = function(o, put)
+        if o:IsA("Decal") and o.Parent and o.Parent.Name ~= "Head" then
+            put(o, "Transparency", 1)
+        elseif o:IsA("BasePart") then
+            put(o, "Material", Enum.Material.SmoothPlastic)
+            put(o, "CastShadow", false)
+        end
+    end,
+}
+function Boost.set(kind, v)
+    local b = Boost[kind]
+    if b then
+        b.stop = true
+        if b.conn then b.conn:Disconnect() end
+        for i = #b.saved, 1, -1 do
+            local s = b.saved[i]
+            pcall(function() s[1][s[2]] = s[3] end)
+        end
+        Boost[kind] = nil
+    end
+    if not v then return end
+    b = {saved = {}, stop = false}
+    Boost[kind] = b
+    local function put(o, prop, value)
+        pcall(function()
+            local before = o[prop]
+            if before == value then return end
+            o[prop] = value
+            b.saved[#b.saved + 1] = {o, prop, before}
+        end)
+    end
+    local function visit(o)
+        if lp.Character and o:IsDescendantOf(lp.Character) then return end
+        Boost.rules[kind](o, put)
+    end
+    if kind == "light" then put(Lighting, "GlobalShadows", false) end
+    b.conn = workspace.DescendantAdded:Connect(function(o)
+        if not b.stop then visit(o) end
+    end)
+    task.spawn(function()
+        for _, container in ipairs({Lighting, workspace}) do
+            for i, o in ipairs(container:GetDescendants()) do
+                if b.stop then return end
+                visit(o)
+                if i % 600 == 0 then task.wait() end -- spread the work so the phone doesn't freeze
+            end
+        end
+    end)
+end
+UI.section(tuning, "الأداء")
+UI.toggle(tuning, {id = "light", keep = true, name = "تخفيف", desc = "يطفي الظلال والمؤثرات",
+    change = function(v) Boost.set("light", v) end})
+UI.toggle(tuning, {id = "strong", keep = true, name = "تخفيف قوي", desc = "يبسّط الأسطح ويخفي الصور، للجوال الضعيف",
+    change = function(v) Boost.set("strong", v) end})
+UI.toggle(tuning, {id = "bright", keep = true, name = "إضاءة كاملة", desc = "نهار دايم وبدون ضباب",
+    change = Bright.set})
+UI.toggle(tuning, {id = "night", keep = true, name = "تحويل لليل", desc = "ليل دايم عندك",
+    change = function(v)
+        if v then
+            if on("bright") then Controls.bright.set(false, true) end
+            Bright.day = Lighting.ClockTime
+            Lighting.ClockTime = 0
+        elseif Bright.day then
+            Lighting.ClockTime = Bright.day
+        end
+    end})
+UI.toggle(tuning, {id = "sounds", keep = true, name = "أصوات الأزرار", desc = "صوت خفيف مع كل ضغطة"})
+UI.section(tuning, "حجم القائمة")
+UI.buttons(tuning, {
+    {"صغير", function() UI.resize(55) end}, {"وسط", function() UI.resize(70) end},
+    {"كبير", function() UI.resize(85) end}, {"كامل", function() UI.resize(100) end},
+})
+UI.section(tuning, "لون الواجهة")
+do
+    local list = {}
+    for i, t in ipairs(THEMES) do list[i] = {t.name, function() Theme.set(i) People.filter() Fly.paint() end} end
+    for i, b in ipairs(UI.buttons(tuning, list)) do
+        Theme.watch(function() b.BackgroundColor3 = THEMES[i].accent end)
+    end
+end
+UI.section(tuning, "السكربت")
+UI.buttons(tuning, {
+    {"سكّر السكربت نهائياً", function() env.VC9_CLEAN() end, danger = true},
+})
+
+------------------------------------------------
+-- LOOPS
+------------------------------------------------
+local frames, fps = 0, 0
+track(RunService.Heartbeat:Connect(function(dt)
+    frames = frames + 1
+    run("Snow", Decor.fall, dt)
+    run("Radar", Tools.radar)
+    run("Lines", Esp.draw)
+    run("Camera", Tools.camera, dt)
+    local root, hum, char = body()
+    if not root then return end
+    if Ghost.far then
+        root.CFrame = Ghost.far
+        root.AssemblyLinearVelocity = Vector3.zero
+        Guard.lastPos = nil
+        return
+    end
+    God.hold(hum)
+    if Hide.active then
+        run("Hide", Hide.holdStep, dt, root)
+        return
+    end
+    if Travel.job and Travel.job.mode.id ~= "walk" then
+        if not run("Travel", Travel.step, dt, char) then Travel.cancel() end
+        return
+    end
+    run("Move", Move.step, hum)
+    run("Guard", Guard.step, dt, root, hum, char)
+    run("Fly", Fly.step, dt)
+    run("People", People.step, root, hum)
+    run("ShiftLock", Tools.shiftLock, root, hum)
+    run("GodLand", God.land, root, char)
+    run("Float", Float.step, dt, root)
+    if on("antiBang") then run("AntiBang", Hide.scan, dt, root, hum) end
+end))
+
+task.spawn(function()
+    local last, ticks = os.clock(), 0
+    while alive do
+        task.wait(0.5)
+        if not alive then break end
+        ticks = ticks + 1
+        run("God", God.slow)
+        run("Tags", Tags.step)
+        run("ESP", Esp.step)
+        run("Sleep", Tools.sleepClock)
+        run("Lights", Decor.twinkle, ticks)
+        if UI.current == "people" and win.Visible then
+            run("PeopleUI", People.refresh)
+            run("Aim", Aim.refresh)
+        end
+        if ticks % 2 == 0 then
+            local now = os.clock()
+            fps = math.floor(frames / math.max(now - last, 0.01) + 0.5)
+            frames, last = 0, now
+            local ok, ping = pcall(function()
+                return math.floor(game:GetService("Stats").Network.ServerStatsItem["Data Ping"]:GetValue())
+            end)
+            meter.Text = fps .. " FPS" .. (ok and "   " .. ping .. " ms" or "") 
+            run("Records", recordTick)
+            run("AimTime", Aim.tick)
+            if UI.current == "record" and win.Visible then run("Track", Track.refresh) end
+            local active = 0
+            for _, ctl in pairs(Controls) do if ctl.on then active = active + 1 end end
+            homeFacts[1].Text = game.PlaceId == BROOKHAVEN and "Brookhaven RP" or "ماب ثاني"
+            homeFacts[2].Text = #Players:GetPlayers() .. " / " .. Players.MaxPlayers
+            homeFacts[3].Text = clock(os.time() - started)
+            homeFacts[4].Text = active .. " ميزة"
+            for uid, row in pairs(People.rows) do
+                local info = People.info[uid]
+                if info then row.time.Text = clock(os.time() - info.seen) end
+            end
+            if on("bright") then run("Bright", Bright.apply) end
+            if on("night") and Lighting.ClockTime ~= 0 then Lighting.ClockTime = 0 end
+            if Store.dirty or ticks % 60 == 0 then Store.save() end
+            if ticks % 120 == 0 then Theme.prune() end
+        end
+    end
+end)
+
+------------------------------------------------
+-- KEYS, RESPAWN, CLEANUP
+------------------------------------------------
+track(UserInputService.InputBegan:Connect(function(i, processed)
+    if processed then return end
+    if i.KeyCode == Enum.KeyCode.F then Controls.fly.set(not on("fly")) end
+    if i.KeyCode == Enum.KeyCode.RightShift or i.KeyCode == Enum.KeyCode.K then UI.show(not win.Visible) end
+end))
+
+local function lostBody()
+    if God.swapping then return end
+    God.died()
+    God.touch, Hide.healing = {}, false
+    Ghost.stop()
+    Travel.cancel()
+    if on("freecam") then Controls.freecam.set(false, true) end
+    if on("fly") then
+        Fly.stop()
+        Controls.fly.sync(false)
+        Fly.resume = true
+    end
+    Hide.active, Hide.attacker, Hide.near = false, nil, {}
+    Guard.lastPos = nil
+end
+local function watchDeath(char)
+    local hum = char:WaitForChild("Humanoid", 10)
+    if not hum or not alive then return end
+    hum.Died:Connect(function() if alive then lostBody() end end)
+    if on("sit") then hum:SetStateEnabled(Enum.HumanoidStateType.Seated, false) end
+end
+track(lp.CharacterRemoving:Connect(lostBody))
+track(lp.CharacterAdded:Connect(function(char)
+    if God.swapping then return end
+    Guard.lastPos, Guard.stable = nil, nil
+    Collide.mine = {}
+    watchDeath(char)
+    if not char:WaitForChild("HumanoidRootPart", 10) then return end
+    task.spawn(function() run("Walks", Walks.again, char) end)
+    task.wait(0.5)
+    if alive and lp.Character == char then run("Respawn", God.respawned) end
+    if alive and Fly.resume and lp.Character == char then Controls.fly.set(true, true) end
+end))
+if lp.Character then task.spawn(watchDeath, lp.Character) end
+
+env.VC9_CLEAN = function()
+    if not alive then return end
+    recordTick()
+    Store.save()
+    -- turn features off without overwriting the saved choices
+    for _, ctl in pairs(Controls) do
+        if ctl.on then
+            local saved = Store.data.toggles
+            Store.data.toggles = {}
+            ctl.set(false, true)
+            Store.data.toggles = saved
+        end
+    end
+    Hide.leave()
+    run("Walks", Walks.restore)
+    alive = false
+    pcall(function() RunService:UnbindFromRenderStep("VC9_CamLock") end)
+    pcall(function() RunService:UnbindFromRenderStep("VC9_Steer") end)
+    for _, c in ipairs(conns) do c:Disconnect() end
+    tags:Destroy()
+    gui:Destroy()
+    env.VC9_CLEAN = nil
+end
+
+for _, id in ipairs({"flyCamera", "bangFriends", "walkKeep", "sounds", "comeBack"}) do
+    if Store.data.toggles[id] == nil then Store.data.toggles[id] = true end
+end
+for id, ctl in pairs(Controls) do
+    if ctl.keep and Store.data.toggles[id] == true then ctl.set(true, true) end
+end
+do
+    local cam = workspace.CurrentCamera
+    if cam then
+        track(cam:GetPropertyChangedSignal("ViewportSize"):Connect(function() winScale.Scale = UI.fit() end))
+    end
+end
+-- feature search
+do
+    local results = UI.page("found", nil)
+    local rows, back = {}, "home"
+    finder:GetPropertyChangedSignal("Text"):Connect(function()
+        for _, b in ipairs(rows) do b:Destroy() end
+        rows = {}
+        local q = string.match(string.lower(finder.Text), "^%s*(.-)%s*$")
+        if q == "" then
+            if UI.current == "found" then UI.open(back) end
+            return
+        end
+        if UI.current ~= "found" then back = UI.current end
+        for _, item in ipairs(UI.index) do
+            if #rows < 30 and string.find(string.lower(item.find), q, 1, true) then
+                local b = outline(round(press({
+                    Size = UDim2.new(1, 0, 0, 38), BackgroundColor3 = C.card, Text = item.title .. "  •  " .. UI.titles[item.page],
+                }, results), 12))
+                b.Activated:Connect(function()
+                    local page = item.page
+                    finder.Text = ""
+                    for id, p in pairs(UI.pages) do if p == page then UI.open(id) end end
+                    task.wait(0.25)
+                    local y = (item.row.AbsolutePosition.Y - page.AbsolutePosition.Y) / math.max(winScale.Scale, 0.1)
+                    page.CanvasPosition = Vector2.new(0, math.max(0, page.CanvasPosition.Y + y - 20))
+                    item.row.BackgroundColor3 = Theme.accent()
+                    tween(item.row, 1.2, {BackgroundColor3 = C.card})
+                end)
+                rows[#rows + 1] = b
+            end
+        end
+        if #rows == 0 then rows[1] = UI.section(results, "ما لقيت شي بهذا الاسم") end
+        UI.open("found")
+    end)
+end
+if lp.Character then task.spawn(function() run("Walks", Walks.again, lp.Character) end) end
+do
+    local cover = frame({Size = UDim2.fromScale(1, 1), BackgroundColor3 = rgb(0, 0, 0), BackgroundTransparency = 0.5, ZIndex = 45}, gui)
+    label({
+        Size = UDim2.fromScale(1, 1), Text = "VC9 قيد التحميل...", TextSize = 24, ZIndex = 46, Font = Enum.Font.GothamBlack,
+        TextColor3 = Theme.glow(), TextXAlignment = Enum.TextXAlignment.Center,
+    }, cover)
+    task.delay(1.2, function() cover:Destroy() end)
+end
+UI.open("home")
+UI.show(true)
+notify(VERSION .. " جاهز")
+end
+
+local ok, err = xpcall(main, function(e) return tostring(e) .. "\n" .. debug.traceback() end)
+if not ok then
+    warn("[VC9] " .. err)
+    if started_gui then started_gui:Destroy() end
+    local screen = Instance.new("ScreenGui")
+    screen.Name = "VC9_Error"
+    screen.DisplayOrder = 100
+    local box = Instance.new("TextButton")
+    box.Size = UDim2.new(0.8, 0, 0.7, 0)
+    box.Position = UDim2.new(0.1, 0, 0.15, 0)
+    box.BackgroundColor3 = Color3.fromRGB(30, 24, 24)
+    box.TextColor3 = Color3.fromRGB(235, 225, 215)
+    box.TextSize = 13
+    box.TextWrapped = true
+    box.Text = "VC9 ERROR - screenshot this, tap to close\n\n" .. string.sub(err, 1, 900)
+    box.Parent = screen
+    screen.Parent = game:GetService("Players").LocalPlayer:WaitForChild("PlayerGui")
+    box.Activated:Connect(function() screen:Destroy() end)
+end
